@@ -10,7 +10,10 @@ export interface HomeCategoryEntry {
   Icon: LucideIcon;
 }
 
+export type HomeEntry = "preparing" | "launch" | "home";
+
 interface StudioHomeProps {
+  entry: HomeEntry;
   categories: HomeCategoryEntry[];
   onEnterCategory: (categoryId: string, initialQuery?: string) => void;
 }
@@ -22,8 +25,9 @@ const SPRING_SNAPPY = {
   mass: 0.72,
 };
 
-export function StudioHome({ categories, onEnterCategory }: StudioHomeProps) {
+export function StudioHome({ entry, categories, onEnterCategory }: StudioHomeProps) {
   const [query, setQuery] = useState("");
+  const launching = entry !== "home";
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -33,8 +37,9 @@ export function StudioHome({ categories, onEnterCategory }: StudioHomeProps) {
   return (
     <motion.section
       className="studio-home"
+      data-entry={entry}
       aria-label="欢迎页"
-      initial={{ opacity: 0 }}
+      initial={launching ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
@@ -91,7 +96,7 @@ export function StudioHome({ categories, onEnterCategory }: StudioHomeProps) {
                 className="studio-home-tile"
                 data-home-category={entry.id}
                 onClick={() => onEnterCategory(entry.id)}
-                initial={{ opacity: 0, y: 8 }}
+                initial={launching ? false : { opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 whileHover={{ y: -2 }}
                 whileTap={{ scale: 0.975 }}

@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, RwLock},
 };
 
-use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{webview::Color, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 mod asset_preview;
 mod catalog;
@@ -238,6 +238,8 @@ fn main() -> tauri::Result<()> {
                     .decorations(false)
                     .shadow(true)
                     .center()
+                    .visible(false)
+                    .background_color(Color(247, 246, 242, 255))
                     .data_directory(webview_data)
                     .incognito(true)
                     .devtools(false)
@@ -250,6 +252,15 @@ fn main() -> tauri::Result<()> {
             window.with_webview(move |webview| {
                 let _ = windows_preview::install(webview, previews);
             })?;
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                let fallback = window.clone();
+                let _ = window.run_on_main_thread(move || {
+                    if fallback.is_visible().is_ok_and(|visible| !visible) {
+                        let _ = fallback.show();
+                    }
+                });
+            });
             Ok(())
         })
         .run(tauri::generate_context!())

@@ -1866,6 +1866,23 @@ button:disabled {
   pointer-events: none;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .studio-home:is([data-entry="preparing"], [data-entry="launch"]) .studio-home-grid {
+    animation: studio-welcome-in var(--dur-base) var(--ease-swiss);
+  }
+
+  .studio-home[data-entry="preparing"] .studio-home-grid {
+    animation-play-state: paused;
+  }
+
+  @keyframes studio-welcome-in {
+    from {
+      opacity: 0.7;
+      transform: translateY(5px);
+    }
+  }
+}
+
 .studio-home-hero {
   display: flex;
   flex-direction: column;
