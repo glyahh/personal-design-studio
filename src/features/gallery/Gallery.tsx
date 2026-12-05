@@ -1,3 +1,5 @@
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Blend,
   Box,
@@ -35,7 +37,7 @@ import {
   StudioContextMenu,
   type ContextMenuState,
 } from "@/components/studio/StudioContextMenu";
-import { StudioHome } from "@/components/studio/StudioHome";
+import { StudioHome, type HomeEntry } from "@/components/studio/StudioHome";
 import { StudioSelect } from "@/components/studio/StudioSelect";
 import { WindowTitlebar } from "@/components/studio/WindowTitlebar";
 import { GlyphBackground } from "@/components/ui/backgrounds-glyph";
@@ -107,7 +109,10 @@ export function Gallery() {
   const [catalog, updateCatalog] = useState(initialCatalogState);
   const [preview, updatePreview] = useState<PreviewState | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [homeMode, setHomeMode] = useState(true);
+  const [screen, setScreen] = useState<HomeEntry | "workspace">(() =>
+    isTauri() ? "preparing" : "launch",
+  );
+  const homeMode = screen !== "workspace";
 
   const [customNames, setCustomNames] = useState<Record<string, string>>({});
   const [assetsRepository, setAssetsRepository] = useState<string | null>(null);
@@ -129,6 +134,18 @@ export function Gallery() {
   const previewRequest = useRef(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const cardRenameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (screen !== "preparing") return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        const startEntrance = () =>
+          setScreen((value) => (value === "preparing" ? "launch" : value));
+        void getCurrentWindow().show().then(startEntrance, startEntrance);
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [screen]);
 
   useEffect(() => {
     let active = true;
@@ -160,13 +177,13 @@ export function Gallery() {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        if (homeMode) setHomeMode(false);
+        setScreen("workspace");
         requestAnimationFrame(() => searchInputRef.current?.focus());
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [homeMode]);
+  }, []);
 
   const getDisplayName = (item: CatalogItem) =>
     customNames[item.id] ?? item.name;
@@ -353,7 +370,7 @@ export function Gallery() {
     setActiveTag(null);
     setTechFilter("all");
     setTierFilter("all");
-    setHomeMode(false);
+    setScreen("workspace");
   };
 
   const handleEnterFromHome = (categoryId: string, initialQuery?: string) => {
@@ -364,7 +381,7 @@ export function Gallery() {
     setTechFilter("all");
     setTierFilter("all");
     if (typeof initialQuery === "string") setSearchQuery(initialQuery);
-    setHomeMode(false);
+    setScreen("workspace");
   };
 
   const handleSelectCard = (item: CatalogItem) => {
@@ -463,14 +480,14 @@ export function Gallery() {
         canRefresh={catalog.kind !== "local"}
         refreshing={catalog.kind === "loading"}
         onToggleSidebar={() => {
-          if (homeMode) setHomeMode(false);
+          setScreen("workspace");
           setSidebarCollapsed((value) => !value);
         }}
         onToggleInspector={() => {
-          if (homeMode) setHomeMode(false);
+          setScreen("workspace");
           setInspectorCollapsed((value) => !value);
         }}
-        onToggleHome={() => setHomeMode((value) => !value)}
+        onToggleHome={() => setScreen((value) => (value === "workspace" ? "home" : "workspace"))}
         onRefresh={refresh}
       />
 
@@ -478,6 +495,7 @@ export function Gallery() {
         {homeMode ? (
           <StudioHome
             key="studio-home"
+            entry={screen}
             categories={homeCategories}
             onEnterCategory={handleEnterFromHome}
           />
@@ -504,7 +522,7 @@ export function Gallery() {
               <button
                 type="button"
                 className="studio-brand"
-                onClick={() => setHomeMode(true)}
+                onClick={() => setScreen("home")}
                 aria-label="欢迎页"
               >
                 <span className="studio-brand-title">

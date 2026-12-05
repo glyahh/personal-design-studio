@@ -11,6 +11,7 @@
     "allow-load-studio-config",
     "allow-load-custom-names",
     "allow-save-custom-name",
+    "core:window:allow-show",
     "core:window:allow-minimize",
     "core:window:allow-maximize",
     "core:window:allow-unmaximize",
