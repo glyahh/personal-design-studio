@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "gallery",
+  "description": "Read the catalog and control the selected memory preview in the local gallery window",
+  "windows": ["main"],
+  "permissions": [
+    "allow-load-catalog",
+    "allow-open-preview",
+    "allow-close-preview",
+    "allow-load-cover",
+    "allow-load-studio-config",
+    "allow-load-custom-names",
+    "allow-save-custom-name",
+    "core:window:allow-minimize",
+    "core:window:allow-maximize",
+    "core:window:allow-unmaximize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

@@ -1,0 +1,155 @@
+name: Windows desktop build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      initialize_lockfiles:
+        description: Resolve and return missing lockfiles from a first build
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-x64:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install locked dependencies
+        shell: pwsh
+        env:
+          INITIALIZE_LOCKFILES: ${{ inputs.initialize_lockfiles }}
+        run: |
+          $rustManifest = 'src-tauri/Cargo.toml'
+          if (-not (Test-Path 'pnpm-lock.yaml')) {
+            if ($env:INITIALIZE_LOCKFILES -ne 'true') { throw 'pnpm-lock.yaml is missing' }
+            pnpm install --no-frozen-lockfile
+          } else {
+            pnpm install --frozen-lockfile
+          }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not (Test-Path 'src-tauri/Cargo.lock')) {
+            if ($env:INITIALIZE_LOCKFILES -ne 'true') { throw 'Cargo.lock is missing' }
+            cargo generate-lockfile --manifest-path $rustManifest
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          if ($env:INITIALIZE_LOCKFILES -eq 'true') {
+            ./tests/pin-tauri-runtime.ps1 -ManifestPath $rustManifest
+          }
+      - uses: actions/upload-artifact@v6
+        if: inputs.initialize_lockfiles
+        with:
+          name: initial-lockfiles
+          path: |
+            pnpm-lock.yaml
+            src-tauri/Cargo.lock
+          if-no-files-found: error
+          retention-days: 3
+      - name: Fetch locked Rust dependencies
+        shell: pwsh
+        run: cargo fetch --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
+      - name: Check the Windows build and frontend
+        shell: pwsh
+        run: |
+          cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --manifest-path src-tauri/Cargo.toml --locked --target x86_64-pc-windows-msvc --release --all-targets -- -D warnings
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --target x86_64-pc-windows-msvc --release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm exec playwright install chromium
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm test:browser
+      - name: Build and checksum the installer
+        shell: pwsh
+        run: |
+          pnpm.cmd exec tauri build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bundle = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis'
+          $installers = @(Get-ChildItem -LiteralPath $bundle -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1) { throw 'Expected exactly one NSIS installer' }
+          $installer = $installers[0]
+          $checksum = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$checksum  $($installer.Name)" | Set-Content -LiteralPath "$($installer.FullName).sha256" -Encoding ascii
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-x64-local-validation
+          path: |
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 1
+  desktop-x64:
+    needs: windows-x64
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@v6
+        if: inputs.initialize_lockfiles
+        with:
+          name: initial-lockfiles
+          path: .
+      - shell: pwsh
+        run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v6
+        with:
+          name: windows-x64-local-validation
+          path: release-candidate
+      - name: Install and test the packaged desktop app
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem -LiteralPath 'release-candidate' -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1) { throw 'Expected exactly one Windows release candidate' }
+          $installer = $installers[0]
+          $expected = ((Get-Content -Raw -LiteralPath "$($installer.FullName).sha256").Trim() -split '\s+')[0]
+          if ($expected -notmatch '^[a-f0-9]{64}$' -or $expected -ne (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash) {
+            throw 'The downloaded installer checksum does not match'
+          }
+          $driverRoot = Join-Path $env:RUNNER_TEMP 'studio-webdriver'
+          New-Item -ItemType Directory -Path $driverRoot | Out-Null
+          cargo install tauri-driver --version 2.2.0 --locked --root $driverRoot
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $webView = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $webViewVersion = Get-ItemPropertyValue -LiteralPath $webView -Name pv
+          if ($webViewVersion -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw 'System WebView2 Runtime version is missing' }
+          $driverArchive = Join-Path $driverRoot 'edgedriver_win64.zip'
+          Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$webViewVersion/edgedriver_win64.zip" -OutFile $driverArchive
+          Expand-Archive -LiteralPath $driverArchive -DestinationPath $driverRoot
+          $edgeDriver = Join-Path $driverRoot 'msedgedriver.exe'
+          $signing = Get-AuthenticodeSignature -LiteralPath $edgeDriver
+          if ($signing.Status -ne 'Valid' -or $signing.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'Edge WebDriver signature validation failed' }
+          ./tests/installed-ci.ps1 -Installer $installer.FullName -DriverRoot $driverRoot
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-x64-installer
+          path: |
+            release-candidate/*-setup.exe
+            release-candidate/*-setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 7
