@@ -24,53 +24,11 @@
 
 ---
 
-## Highlights
-
-- **Borderless Native Windows Shell** — Custom frameless window powered by Tauri 2 and Windows DWM (`DWMWA_BORDER_COLOR` transparent border + Windows 11 native rounded corners), seamless native window controls, and hardened WebView2 settings that eliminate browser context menus, zoom, and status bars.
-- **Swiss Style × Creative Studio UI** — Warm off-white (`#F7F6F2`), charcoal ink (`#171615`), disciplined hairline borders, and muted brick red (`#B85648`) as the single accent color across a collapsible three-pane workspace.
-- **Interactive WebGL Welcome Canvas** — Launches into an optically centered welcome screen layered over a custom GLSL `GlyphBackground` shader featuring subtle character clouds, cursor ink trails, and tactile click ripples.
-- **Ephemeral Sandboxed Live Previews** — Fetches pinned GitHub asset versions on demand into memory and serves them from a local loopback Axum server inside an isolated `sandbox="allow-scripts"` iframe with strict CSP and zero outbound network access.
-- **Notion Index + Versioned GitHub Assets** — Uses Notion purely as a lightweight metadata index while pinning source code, offline preview bundles, and SHA-256 integrity manifests to immutable Git commits in your own asset repository.
-- **Agent-Ready Reuse & Inline Renaming** — One-click structured reuse prompts tailored for coding agents, multi-viewport preview switching (Desktop / Tablet / Mobile), animation replay, fullscreen inspection, and persistent local asset renaming.
+Use the gallery to inspect assets at three viewport sizes, replay animations, go fullscreen, rename assets, or copy reuse instructions.
 
 <div align="center">
   <img src="./docs/assets/welcome.png" alt="Personal Design Studio — Interactive WebGL Welcome Screen" width="100%" />
 </div>
-
----
-
-## Architecture
-
-Personal Design Studio separates **metadata indexing**, **immutable asset storage**, and **desktop presentation** so your local machine stays clean with zero asset disk caching:
-
-```mermaid
-flowchart LR
-  subgraph Cloud["User-Owned Cloud Storage"]
-    Notion["Notion Data Source<br/>(Metadata Index)"]
-    GitHub["GitHub Asset Repo<br/>(Pinned SHA Source & Previews)"]
-  end
-
-  subgraph Rust["Tauri 2 + Rust Core"]
-    Config["studio-config.json / Env"]
-    Keyring["Windows Credential Manager<br/>(Read-Only Tokens)"]
-    Axum["Ephemeral Loopback Axum<br/>(In-Memory + SHA-256 Verified)"]
-    Guard["WebView2 Network & Frame Guard<br/>(InPrivate, Zero Outbound)"]
-  end
-
-  subgraph UI["React 19 + TypeScript UI"]
-    Welcome["GlyphBackground Welcome"]
-    Gallery["Three-Pane Editorial Gallery"]
-    Workbench["Sandboxed Live Workbench"]
-  end
-
-  Config --> Rust
-  Keyring --> Notion
-  Keyring --> GitHub
-  Notion -->|Catalog JSON| Gallery
-  GitHub -->|Verified Bytes| Axum
-  Axum -->|Loopback no-store| Guard
-  Guard --> Workbench
-```
 
 ---
 
@@ -79,27 +37,20 @@ flowchart LR
 ### Prerequisites
 
 - **Windows 10 / 11 (x64)** with Microsoft Edge WebView2 Runtime
-- **Node.js 22+** & **pnpm 10+**
+- The Node.js version in [`.node-version`](./.node-version) and the pnpm version in [`package.json`](./package.json)
 - **Rust toolchain** (`msvc` target `x86_64-pc-windows-msvc`)
 
 ### 1. Clone & Install
 
 ```bash
-git clone https://github.com/<your-username>/personal-design-studio.git
+git clone https://github.com/glyahh/personal-design-studio.git
 cd personal-design-studio
 pnpm install
 ```
 
 ### 2. Configure Your Cloud Sources
 
-Copy `studio-config.example.json` to `studio-config.json` in the project root (or next to the installed `.exe` for production builds):
-
-```json
-{
-  "notionDataSourceId": "00000000-0000-0000-0000-000000000000",
-  "assetsRepository": "your-org/your-design-assets"
-}
-```
+Copy [`studio-config.example.json`](./studio-config.example.json) to `studio-config.json` and fill in your Notion data source ID and GitHub asset repository. Place it in the project root for development or next to the installed executable.
 
 Alternatively, provide environment variables:
 
@@ -145,10 +96,10 @@ Create a Notion database (data source) with the following properties:
 | Property | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `名称` | Title | Yes | Display title of the asset |
-| `类型` | Select | Yes | `动效`, `组件`, `页面`, `设计系统`, `视觉特效`, `外部资源库` |
-| `状态` | Select | Yes | `已验证`, `待核验`, `源码可获取`, `仅参考`, `待整理`, `淘汰` |
+| `类型` | Select | Optional | `动效`, `组件`, `页面`, `设计系统`, `视觉特效`, `外部资源库` |
+| `状态` | Select | Optional | `已验证`, `待核验`, `源码可获取`, `仅参考`, `待整理`, `淘汰` |
 | `GitHub 资产路径` | Rich text | For preview | Format: `assets/<slug>` (`a-z`, `0-9`, `-`, max 80 chars) |
-| `GitHub 提交 SHA` | Rich text | For preview | Full 40-character lowercase/hex Git commit SHA |
+| `GitHub 提交 SHA` | Rich text | For preview | Full 40-character hexadecimal Git commit SHA |
 | `技术栈` | Multi-select | Optional | e.g. `React`, `Motion`, `Tailwind`, `WebGL` |
 | `标签` | Multi-select | Optional | Shown as sidebar filter collections |
 | `授权` | Rich text | Optional | License name or summary (e.g. `MIT`) |
@@ -158,88 +109,9 @@ Create a Notion database (data source) with the following properties:
 
 ### GitHub Asset Repository Structure
 
-Each asset directory in your GitHub asset repository follows a strict, self-contained layout:
+Give each asset a directory at `assets/<slug>/` in the GitHub asset repository. Place the offline page in `preview/`. Put files for reuse in `src/` and keep their license in `LICENSE`. To supply a cover, set its relative path in the manifest.
 
-```text
-assets/<slug>/
-├── manifest.json          # Version 1 manifest with exact byte sizes & SHA-256 digests
-├── cover.webp             # Optional thumbnail rendered directly on gallery cards
-├── LICENSE                # Original license file
-├── src/                   # Clean source files for reuse
-└── preview/               # Self-contained offline static bundle (zero external requests)
-    ├── index.html
-    ├── main.css
-    └── main.js
-```
-
-Example `manifest.json`:
-
-```json
-{
-  "version": 1,
-  "entry": "preview/index.html",
-  "cover": "cover.webp",
-  "files": [
-    {
-      "path": "preview/index.html",
-      "bytes": 286,
-      "sha256": "<64-char-sha256>"
-    },
-    {
-      "path": "preview/main.css",
-      "bytes": 8330,
-      "sha256": "<64-char-sha256>"
-    },
-    {
-      "path": "preview/main.js",
-      "bytes": 124800,
-      "sha256": "<64-char-sha256>"
-    }
-  ]
-}
-```
-
----
-
-## Security & Isolation Model
-
-- **Zero Disk Persistence for Assets**: Previews and covers are held strictly in bounded memory (128 MiB cap) and served with `Cache-Control: no-store`.
-- **InPrivate WebView2**: Launches WebView2 in incognito mode with host objects, downloads, browser shortcuts, and default context menus disabled.
-- **Strict Network Containment**: All WebView2 resource requests outside the app origin, Tauri IPC, `data:image/*`, and the single active loopback preview session are blocked with `403 Forbidden`. WebRTC / WebTransport APIs are removed on document creation.
-- **Cryptographic Integrity**: Every preview file is validated against its declared byte length and SHA-256 hash before entering memory.
-
----
-
-## Project Structure
-
-```text
-├── src/
-│   ├── components/
-│   │   ├── studio/            # WindowTitlebar, StudioHome, AssetCover, PreviewWorkbench, Popovers
-│   │   └── ui/                # WebGL GlyphBackground component
-│   ├── features/gallery/      # Gallery state, Notion/preview IPC bindings
-│   ├── lib/                   # Shared utilities
-│   └── studio.css             # Swiss Design Tokens & layout styles
-├── src-tauri/
-│   ├── capabilities/          # Least-privilege Tauri v2 command & window permissions
-│   └── src/                   # Rust core: config, notion, catalog, asset_preview, windows_preview
-├── tests/                     # Playwright browser tests, desktop WebDriver E2E & WebView2 boundary checks
-├── studio-config.example.json # Template for Notion data source & GitHub asset repository
-└── LICENSE                    # MIT License
-```
-
----
-
-## Tech Stack
-
-| Layer | Technologies |
-| --- | --- |
-| **Desktop Shell** | Tauri 2, Rust, Windows DWM API, WebView2 COM Guards, Axum |
-| **Frontend** | React 19, TypeScript 5.9, Vite 7, Tailwind CSS 4 |
-| **Motion & Visuals** | Motion (Spring Physics), Custom WebGL GLSL Shaders, Lucide Icons, Variable Inter Font |
-| **Verification** | Cargo Test, Clippy, Playwright, WebdriverIO + `tauri-driver` |
-
----
+Windows CI checks the [working preview example](./examples/asset) against its [manifest](./examples/asset/manifest.json). After editing a preview file, update its byte count and SHA-256 in the manifest. Record the new full commit SHA in Notion.
 
 ## License
 

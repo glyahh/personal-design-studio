@@ -134,6 +134,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reads_the_public_configuration_example() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../studio-config.example.json");
+        let config = read_file(&path).expect("the public configuration example must parse");
+        assert_eq!(
+            config.notion_data_source_id().as_deref(),
+            Some("00000000-0000-0000-0000-000000000000")
+        );
+        assert_eq!(
+            config.assets_repository().as_deref(),
+            Some("your-org/your-design-assets")
+        );
+    }
+
+    #[test]
     fn validates_notion_data_source_ids() {
         assert_eq!(
             checked_notion_id("01234567-89ab-cdef-0123-456789abcdef").as_deref(),

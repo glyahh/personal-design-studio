@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "entry": "preview/index.html",
+  "files": [
+    {
+      "path": "preview/index.html",
+      "bytes": 126,
+      "sha256": "f5caf80c5d3fd71d7653eff08258877ef555771fcec192b385886ec61a54ad36"
+    }
+  ]
+}

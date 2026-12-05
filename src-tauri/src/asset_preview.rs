@@ -18,7 +18,6 @@ use axum::{
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use tokio::{
     net::TcpListener,
     sync::{Mutex, OnceCell},
@@ -136,9 +135,7 @@ impl PreviewServer {
         for file in manifest.files {
             let mime = resource_mime(&file.path).ok_or(PreviewError::InvalidAsset)?;
             let bytes = read_asset(client, &token, &repo, &version, &file.path, file.bytes).await?;
-            if bytes.len() != file.bytes
-                || !format!("{:x}", Sha256::digest(&bytes)).eq_ignore_ascii_case(&file.sha256)
-            {
+            if !file.matches_contents(&bytes) {
                 return Err(PreviewError::InvalidAsset);
             }
             resources.insert(file.path, Resource { mime, bytes });

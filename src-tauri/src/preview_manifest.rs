@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 pub const MAX_PREVIEW_BYTES: usize = 128 * 1024 * 1024;
 
@@ -18,6 +19,13 @@ pub struct PreviewFile {
     pub path: String,
     pub bytes: usize,
     pub sha256: String,
+}
+
+impl PreviewFile {
+    pub fn matches_contents(&self, contents: &[u8]) -> bool {
+        contents.len() == self.bytes
+            && format!("{:x}", Sha256::digest(contents)).eq_ignore_ascii_case(&self.sha256)
+    }
 }
 
 pub fn decode(body: &[u8]) -> Result<PreviewManifest, serde_json::Error> {

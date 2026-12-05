@@ -12,6 +12,24 @@ fn file(path: &str, bytes: usize) -> Value {
 }
 
 #[test]
+fn validates_the_public_preview_example() {
+    let body = include_bytes!("../../../examples/asset/manifest.json");
+    let html = include_bytes!("../../../examples/asset/preview/index.html");
+    let manifest = decode(body).expect("the public preview manifest must parse");
+    assert_eq!(manifest.entry, "preview/index.html");
+    let [file] = manifest.files.as_slice() else {
+        panic!("the example must list its one preview file");
+    };
+    assert_eq!(file.path, manifest.entry);
+    assert!(file.matches_contents(html));
+
+    let mut changed = html.to_vec();
+    changed[0] ^= 1;
+    assert!(!file.matches_contents(&changed));
+    assert!(!file.matches_contents(&html[..html.len() - 1]));
+}
+
+#[test]
 fn accepts_an_entry_and_assets_inside_one_version() {
     let input = manifest(
         "preview/index.html",
