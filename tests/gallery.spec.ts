@@ -37,6 +37,7 @@ async function mockDesktop(page: Page, scenario: "preview" | "cached") {
       items: [glass],
       syncedAt: "2026-12-01T00:00:00Z",
       authorized: scenario === "preview",
+      assetsRepository: "studio/assets",
     };
     let refreshes = 0;
     Object.assign(window, {
@@ -51,10 +52,13 @@ async function mockDesktop(page: Page, scenario: "preview" | "cached") {
               await new Promise((done) => setTimeout(done, 100));
               throw "connectionFailed";
             }
-            return { ...snapshot, authorized: true };
+            return {
+              ...snapshot,
+              authorized: true,
+              assetsRepository: scenario === "cached" ? "studio/current-assets" : snapshot.assetsRepository,
+            };
           }
           if (command === "load_custom_names") return {};
-          if (command === "load_studio_config") return { assetsRepository: "studio/assets" };
           if (command === "load_cover") throw "invalidAsset";
           if (command === "read_asset_details") {
             return [
@@ -134,7 +138,8 @@ test("opens one interactive card, takes the latest style, and copies that style 
   await expect(page.locator("html")).toHaveAttribute("data-closed-previews", /\bfrosted\b/);
 });
 
-test("recovers the cached catalog during a Notion failure and retries in place", async ({ page }) => {
+test("recovers the cached catalog and copies from the repository returned by the retry", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await mockDesktop(page, "cached");
   const card = page.locator("article.asset-card", { hasText: "玻璃材质" });
   await expect(page.getByText("无法连接 Notion", { exact: true })).toBeVisible();
@@ -144,4 +149,8 @@ test("recovers the cached catalog during a Notion failure and retries in place",
   await page.getByRole("button", { name: "重试连接" }).click();
   await expect(card).toBeVisible();
   await expect(card.getByRole("button", { name: "试用" })).toBeVisible();
+  await page.getByRole("complementary", { name: "素材预览" })
+    .getByRole("button", { name: "复制指令", exact: true }).first().click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain("仓库：studio/current-assets");
 });

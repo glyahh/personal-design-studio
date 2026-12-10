@@ -7,7 +7,6 @@ fn main() {
         "read_variant_snippet",
         "close_preview",
         "load_cover",
-        "load_studio_config",
         "load_custom_names",
         "save_custom_name",
     ]);

@@ -16,12 +16,6 @@ pub struct StudioConfig {
     pub assets_repository: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PublicStudioConfig {
-    pub assets_repository: Option<String>,
-}
-
 impl StudioConfig {
     pub fn notion_data_source_id(&self) -> Option<String> {
         self.notion_data_source_id
@@ -33,12 +27,6 @@ impl StudioConfig {
         self.assets_repository
             .as_deref()
             .and_then(checked_repository)
-    }
-
-    pub fn public_view(&self) -> PublicStudioConfig {
-        PublicStudioConfig {
-            assets_repository: self.assets_repository(),
-        }
     }
 }
 

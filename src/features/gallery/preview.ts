@@ -31,10 +31,6 @@ export type PreviewState = ({ kind: "loading" } | OpenResult) & {
   intent: PreviewIntent;
 };
 
-export interface PublicStudioConfig {
-  assetsRepository: string | null;
-}
-
 const messages = new Map<unknown, string>([
   ["missingConfig", "未配置 GitHub 资产仓库"],
   ["missingCredential", "未配置 GitHub 凭据"],
@@ -165,15 +161,6 @@ export function loadCover(id: string, versionKey: string): Promise<string | null
 
   coverInFlight.set(versionKey, request);
   return request;
-}
-
-export async function loadStudioConfig(): Promise<PublicStudioConfig> {
-  if (!isTauri()) return { assetsRepository: null };
-  try {
-    return await invoke<PublicStudioConfig>("load_studio_config");
-  } catch {
-    return { assetsRepository: null };
-  }
 }
 
 export async function loadCustomNames(): Promise<Record<string, string>> {

@@ -122,14 +122,6 @@ async fn load_cover(
 }
 
 #[tauri::command]
-fn load_studio_config(window: WebviewWindow) -> Result<config::PublicStudioConfig, String> {
-    if !is_gallery(&window) {
-        return Err("untrustedWindow".into());
-    }
-    Ok(config::load().public_view())
-}
-
-#[tauri::command]
 fn load_custom_names(
     window: WebviewWindow,
     studio: State<'_, Studio>,
@@ -228,7 +220,6 @@ fn main() -> tauri::Result<()> {
             read_variant_snippet,
             close_preview,
             load_cover,
-            load_studio_config,
             load_custom_names,
             save_custom_name
         ])

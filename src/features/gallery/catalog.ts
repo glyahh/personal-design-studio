@@ -22,6 +22,7 @@ interface CatalogSnapshot {
   syncedAt: string;
   items: CatalogItem[];
   authorized: boolean;
+  assetsRepository: string | null;
 }
 
 type CatalogState =

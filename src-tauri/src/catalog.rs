@@ -56,6 +56,7 @@ pub struct CatalogItem {
 pub struct CatalogSnapshot {
     pub synced_at: DateTime<Utc>,
     pub authorized: bool,
+    pub assets_repository: Option<String>,
     pub items: Vec<CatalogItemView>,
 }
 
@@ -210,6 +211,7 @@ impl CatalogCache {
         CatalogSnapshot {
             synced_at: self.synced_at,
             authorized,
+            assets_repository: self.scope.repository,
             items,
         }
     }

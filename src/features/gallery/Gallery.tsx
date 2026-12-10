@@ -46,7 +46,6 @@ import { useCatalog, type CatalogItem } from "./catalog";
 import {
   assetErrorMessage,
   loadCustomNames,
-  loadStudioConfig,
   readAssetDetails,
   saveCustomName,
   usePreviewPlayback,
@@ -144,7 +143,7 @@ export function Gallery() {
   const [detailsAttempt, setDetailsAttempt] = useState(0);
 
   const [customNames, setCustomNames] = useState<Record<string, string>>({});
-  const [assetsRepository, setAssetsRepository] = useState<string | null>(null);
+  const assetsRepository = catalog.snapshot?.assetsRepository ?? null;
   const [renamingCardId, setRenamingCardId] = useState<string | null>(null);
   const [cardDraftName, setCardDraftName] = useState("");
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -168,9 +167,6 @@ export function Gallery() {
     let active = true;
     void loadCustomNames().then((names) => {
       if (active) setCustomNames(names);
-    });
-    void loadStudioConfig().then((cfg) => {
-      if (active) setAssetsRepository(cfg.assetsRepository);
     });
     return () => {
       active = false;
