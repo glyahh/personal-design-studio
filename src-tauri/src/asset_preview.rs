@@ -41,6 +41,7 @@ const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 const MAX_METADATA_BYTES: usize = 3 * 1024 * 1024;
 const MAX_COVER_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CACHED_VERSIONS: usize = 64;
+const MAX_WARMED_PREVIEWS: usize = 2;
 const MAX_WARMED_BYTES: usize = 4 * 1024 * 1024;
 const CONCURRENT_RESOURCE_READS: usize = 12;
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -79,7 +80,7 @@ pub struct PreviewServer {
     guard_ready: AtomicBool,
     opening: Mutex<()>,
     active: ActivePreview,
-    warmed: RwLock<Option<WarmedPreview>>,
+    warmed: RwLock<Vec<WarmedPreview>>,
     manifests: RwLock<HashMap<String, ManifestCacheEntry>>,
     covers: RwLock<HashMap<String, String>>,
 }
@@ -236,25 +237,31 @@ impl PreviewServer {
                 .warmed
                 .write()
                 .map_err(|_| PreviewError::ServerUnavailable)?;
-            match warmed.as_ref() {
-                Some(current)
-                    if same_version(&current.grant, &grant)
-                        && (current.bundle.has_changed().is_ok()
-                            || current.bundle.borrow().is_some()) =>
-                {
-                    Preparation::Wait(current.bundle.clone())
+            warmed.retain(|current| {
+                current.bundle.has_changed().is_ok()
+                    || (current.grant.is_valid() && current.bundle.borrow().is_some())
+            });
+            if let Some(current) = warmed
+                .iter()
+                .find(|current| same_version(&current.grant, &grant))
+            {
+                Preparation::Wait(current.bundle.clone())
+            } else {
+                if warmed.len() >= MAX_WARMED_PREVIEWS {
+                    let Some(index) = warmed
+                        .iter()
+                        .position(|current| current.bundle.has_changed().is_err())
+                    else {
+                        return Ok(PrepareStatus::Busy);
+                    };
+                    warmed.remove(index);
                 }
-                Some(current) if current.bundle.has_changed().is_ok() => {
-                    return Ok(PrepareStatus::Busy);
-                }
-                _ => {
-                    let (sender, bundle) = watch::channel(None);
-                    *warmed = Some(WarmedPreview {
-                        grant: grant.clone(),
-                        bundle,
-                    });
-                    Preparation::Load(sender)
-                }
+                let (sender, bundle) = watch::channel(None);
+                warmed.push(WarmedPreview {
+                    grant: grant.clone(),
+                    bundle,
+                });
+                Preparation::Load(sender)
             }
         };
 
@@ -297,8 +304,8 @@ impl PreviewServer {
             .read()
             .map_err(|_| PreviewError::ServerUnavailable)?;
         Ok(warmed
-            .as_ref()
-            .filter(|warmed| same_version(&warmed.grant, grant))
+            .iter()
+            .find(|warmed| same_version(&warmed.grant, grant))
             .map(|warmed| warmed.bundle.clone()))
     }
 

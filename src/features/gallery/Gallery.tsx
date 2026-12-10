@@ -76,6 +76,7 @@ type TierFilter = "all" | "official" | "candidate";
 
 const HOVER_PREPARE_MS = 200;
 const HOVER_PLAY_MS = 1100;
+const STARTUP_PREVIEW_COUNT = 2;
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
 const SPRING_BOUNCY = {
@@ -112,6 +113,10 @@ function canPreviewItem(item: CatalogItem) {
     item.status !== "仅参考" &&
     item.kind !== "外部资源库"
   );
+}
+
+function compareRecentlyEdited(a: CatalogItem, b: CatalogItem) {
+  return b.lastEdited.localeCompare(a.lastEdited);
 }
 
 function matchesAsset(item: CatalogItem, asset: AssetRef) {
@@ -254,6 +259,17 @@ export function Gallery() {
     [items],
   );
 
+  useEffect(() => {
+    if (!assetsAuthorized || window.matchMedia(REDUCED_MOTION_QUERY).matches) return;
+    const firstCards = activeItems
+      .filter(canPreviewItem)
+      .sort(compareRecentlyEdited)
+      .slice(0, STARTUP_PREVIEW_COUNT);
+    for (const { id, versionKey } of firstCards) {
+      if (versionKey) void preparePreview({ id, versionKey });
+    }
+  }, [activeItems, assetsAuthorized]);
+
   const categoryCounts = useMemo(() => {
     const map = new Map<string, number>();
     for (const cat of categories) {
@@ -326,7 +342,7 @@ export function Gallery() {
           const scoreDiff = (b.rating ?? -1) - (a.rating ?? -1);
           if (scoreDiff !== 0) return scoreDiff;
         }
-        return b.lastEdited.localeCompare(a.lastEdited);
+        return compareRecentlyEdited(a, b);
       });
   }, [
     categoryItems,

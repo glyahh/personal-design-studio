@@ -40,12 +40,22 @@ const mountains = {
   lastEdited: "2026-11-30T00:00:00Z",
 };
 
-async function mockDesktop(page: Page, scenario: "preview" | "cached" | "hover" | "slow-hover") {
-  await page.addInitScript(({ glass, mountains, scenario }) => {
+const clouds = {
+  ...glass,
+  id: "clouds",
+  name: "云朵",
+  versionKey: "pinned-clouds",
+  lastEdited: "2026-11-29T00:00:00Z",
+};
+
+async function mockDesktop(page: Page, scenario: "preview" | "cached" | "hover" | "slow-hover" | "startup") {
+  await page.addInitScript(({ glass, mountains, clouds, scenario }) => {
     const snapshot = {
-      items: scenario === "hover" || scenario === "slow-hover" ? [glass, mountains] : [glass],
+      items: scenario === "startup"
+        ? [clouds, mountains, glass]
+        : scenario === "hover" || scenario === "slow-hover" ? [glass, mountains] : [glass],
       syncedAt: "2026-12-01T00:00:00Z",
-      authorized: scenario !== "cached",
+      authorized: false,
       assetsRepository: "studio/assets",
     };
     let refreshes = 0;
@@ -110,7 +120,7 @@ async function mockDesktop(page: Page, scenario: "preview" | "cached" | "hover" 
       },
       __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
     });
-  }, { glass, mountains, scenario });
+  }, { glass, mountains, clouds, scenario });
   await page.route("**/preview-fixture/*", (route) => {
     const variant = new URL(route.request().url()).pathname.split("/").at(-1);
     if (variant === mountains.id) {
@@ -137,7 +147,7 @@ async function mockDesktop(page: Page, scenario: "preview" | "cached" | "hover" 
     });
   });
   await page.goto("/");
-  await page.locator('button[data-enter-gallery="true"]').click();
+  if (scenario !== "startup") await page.locator('button[data-enter-gallery="true"]').click();
 }
 
 async function centerOf(locator: Locator) {
@@ -145,6 +155,20 @@ async function centerOf(locator: Locator) {
   if (!box) throw new Error("Expected a visible hover target");
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
+
+test("the authorized catalog prepares the first two cards while the welcome screen is open", async ({ page }) => {
+  await mockDesktop(page, "startup");
+  const root = page.locator("html");
+  await expect(page.getByRole("heading", { name: /Personal Design Studio/i })).toBeVisible();
+  await expect(root).toHaveAttribute("data-prepared-previews", "glass mountains");
+  await expect(root).not.toHaveAttribute("data-opened-previews");
+
+  await page.locator('button[data-enter-gallery="true"]').click();
+  const thirdCard = page.locator("article.asset-card", { hasText: clouds.name });
+  await thirdCard.hover();
+  await expect(root).toHaveAttribute("data-prepared-previews", /\bclouds\b/);
+  await expect(thirdCard.locator("iframe")).toHaveAttribute("src", "/preview-fixture/clouds");
+});
 
 test("hover plays only the card under the mouse and click makes that frame interactive", async ({ page }) => {
   await mockDesktop(page, "hover");

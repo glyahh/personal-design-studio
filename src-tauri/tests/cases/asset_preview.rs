@@ -122,36 +122,51 @@ fn hover_open_requires_a_ready_bundle_for_the_authorized_version() {
         let selected = server.active.write().unwrap().take().unwrap();
         let old_url = Url::parse(&format!("{origin}/selected/preview/index.html")).unwrap();
         let (sender, bundle) = watch::channel(None);
-        *server.warmed.write().unwrap() = Some(WarmedPreview {
-            grant: selected.grant.clone(),
-            bundle,
-        });
+        let other = grant("another/design-assets");
+        let (other_sender, other_bundle) = watch::channel(None);
+        *server.warmed.write().unwrap() = vec![
+            WarmedPreview {
+                grant: selected.grant.clone(),
+                bundle,
+            },
+            WarmedPreview {
+                grant: other.clone(),
+                bundle: other_bundle,
+            },
+        ];
 
         assert!(matches!(
             server.open(grant(REPOSITORY), None, true).await,
             Err(PreviewError::BundleUnavailable)
         ));
         assert!(matches!(
-            server.prepare(grant("another/design-assets")).await,
+            server.prepare(grant("third/design-assets")).await,
             Ok(PrepareStatus::Busy)
         ));
-        sender.send_replace(Some(selected.bundle));
+        sender.send_replace(Some(selected.bundle.clone()));
         drop(sender);
 
         assert!(!server.permits_url(&old_url));
         assert!(server.active.read().unwrap().is_none());
         assert!(matches!(
-            server
-                .open(grant("another/design-assets"), None, true)
-                .await,
+            server.open(other.clone(), None, true).await,
             Err(PreviewError::BundleUnavailable)
         ));
+        let other_preparation = server.prepare(other.clone());
+        tokio::pin!(other_preparation);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(other_preparation.as_mut().poll(&mut context).is_pending());
+        other_sender.send_replace(Some(selected.bundle));
+        drop(other_sender);
+        assert!(matches!(other_preparation.await, Ok(PrepareStatus::Ready)));
 
         let ticket = server.open(grant(REPOSITORY), None, true).await.unwrap();
         let url = Url::parse(&ticket.url).unwrap();
         assert!(server.permits_url(&url));
-        server.close(&ticket.session);
+        let other_ticket = server.open(other, None, true).await.unwrap();
         assert!(!server.permits_url(&url));
+        assert!(server.permits_url(&Url::parse(&other_ticket.url).unwrap()));
+        server.close(&other_ticket.session);
 
         let next = server.open(grant(REPOSITORY), None, true).await.unwrap();
         assert_ne!(ticket.session, next.session);
