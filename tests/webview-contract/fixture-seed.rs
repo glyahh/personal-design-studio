@@ -27,6 +27,14 @@ impl PreviewServer {
                     ]).then(() => parent.postMessage(result, '*'));
                 "#);
                 *self.active.write().unwrap() = Some(Preview {
+                    grant: crate::catalog::contract_fixture_grant(),
+                    manifest: Arc::new(PreviewManifest {
+                        version: 1,
+                        entry: "preview/index.html".to_owned(),
+                        cover: None,
+                        files: Vec::new(),
+                        variants: Vec::new(),
+                    }),
                     session,
                     policy: preview_policy(&origin),
                     resources: HashMap::from([

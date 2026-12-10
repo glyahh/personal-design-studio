@@ -15,6 +15,16 @@ Remove-Item -LiteralPath $archive
 $tauri = Join-Path $fixture 'src-tauri'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fixture-main.rs') -Destination (Join-Path $tauri 'src/main.rs') -Force
 Add-Content -LiteralPath (Join-Path $tauri 'src/asset_preview.rs') -Value (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'fixture-seed.rs'))
+Add-Content -LiteralPath (Join-Path $tauri 'src/catalog.rs') -Value @'
+pub(crate) fn contract_fixture_grant() -> AuthorizedAsset {
+    AuthorizedAsset {
+        repository: "studio/fixture".into(),
+        version: AssetVersion::checked("assets/fixture", &"a".repeat(40)).unwrap(),
+        key: String::new(),
+        valid: Arc::new(AtomicBool::new(true)),
+    }
+}
+'@
 Add-Content -LiteralPath (Join-Path $tauri 'Cargo.toml') -Value "`n[[bin]]`nname = `"studio-preview-contract-fixture`"`npath = `"src/main.rs`"`n"
 
 $capability = Join-Path $tauri 'capabilities/gallery.json'

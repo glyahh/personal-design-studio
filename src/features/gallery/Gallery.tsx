@@ -13,6 +13,7 @@ import {
   Pencil,
   Play,
   Search,
+  Square,
   Star,
   X,
 } from "lucide-react";
@@ -29,6 +30,7 @@ import { AssetCover } from "@/components/studio/AssetCover";
 import {
   buildAgentInstruction,
   copyText,
+  PreviewFrame,
   PreviewWorkbench,
 } from "@/components/studio/PreviewWorkbench";
 import {
@@ -40,13 +42,16 @@ import { StudioSelect } from "@/components/studio/StudioSelect";
 import { WindowTitlebar } from "@/components/studio/WindowTitlebar";
 import { GlyphBackground } from "@/components/ui/backgrounds-glyph";
 import { cn } from "@/lib/utils";
-import { initialCatalogState, loadCatalog, type CatalogItem } from "./catalog";
+import { useCatalog, type CatalogItem } from "./catalog";
 import {
+  assetErrorMessage,
   loadCustomNames,
-  loadPreview,
   loadStudioConfig,
-  releasePreview,
+  readAssetDetails,
   saveCustomName,
+  usePreviewPlayback,
+  type AssetRef,
+  type AssetVariant,
   type PreviewState,
 } from "./preview";
 
@@ -96,18 +101,47 @@ function isOfficial(item: CatalogItem) {
 
 function canPreviewItem(item: CatalogItem) {
   return (
-    item.version !== null &&
+    item.versionKey !== null &&
     item.status !== "仅参考" &&
     item.kind !== "外部资源库"
   );
 }
 
+function matchesAsset(item: CatalogItem, asset: AssetRef) {
+  return item.id === asset.id && item.versionKey === asset.versionKey;
+}
+
+type AssetDetails = {
+  asset: AssetRef;
+  result: { variants: AssetVariant[] } | { error: string };
+};
+
+function CardPreview({ preview, title }: { preview: PreviewState; title: string }) {
+  if (preview.kind === "ready") {
+    return (
+      <PreviewFrame
+        className="asset-card-preview-frame"
+        title={`${title} 卡片预览`}
+        url={preview.ticket.url}
+      />
+    );
+  }
+  return (
+    <div className="stage-message" role="status">
+      {preview.kind === "loading" ? "正在加载…" : preview.message}
+    </div>
+  );
+}
+
 export function Gallery() {
   const [category, setCategory] = useState<Category>(categories[0]);
-  const [catalog, updateCatalog] = useState(initialCatalogState);
-  const [preview, updatePreview] = useState<PreviewState | null>(null);
+  const { catalog, refresh } = useCatalog();
+  const { preview, play, stop: closePreview, stopIfCurrent } = usePreviewPlayback();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [homeMode, setHomeMode] = useState(true);
+  const [assetDetails, setAssetDetails] = useState<AssetDetails | null>(null);
+  const [variantChoice, setVariantChoice] = useState<{ asset: AssetRef; id: string } | null>(null);
+  const [detailsAttempt, setDetailsAttempt] = useState(0);
 
   const [customNames, setCustomNames] = useState<Record<string, string>>({});
   const [assetsRepository, setAssetsRepository] = useState<string | null>(null);
@@ -126,7 +160,7 @@ export function Gallery() {
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const [inspectorWidth, setInspectorWidth] = useState(392);
 
-  const previewRequest = useRef(0);
+  const cardMediaRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const cardRenameInputRef = useRef<HTMLInputElement>(null);
 
@@ -138,11 +172,6 @@ export function Gallery() {
     void loadStudioConfig().then((cfg) => {
       if (active) setAssetsRepository(cfg.assetsRepository);
     });
-    if (initialCatalogState().kind !== "local") {
-      void loadCatalog().then((result) => {
-        if (active) updateCatalog(result);
-      });
-    }
     return () => {
       active = false;
     };
@@ -199,43 +228,18 @@ export function Gallery() {
     setRenamingCardId(null);
   };
 
-  const refresh = () => {
-    updateCatalog({ kind: "loading" });
-    void loadCatalog().then(updateCatalog);
-  };
-
-  const showPreview = (item: CatalogItem) => {
-    setSelectedId(item.id);
-    if (inspectorCollapsed) setInspectorCollapsed(false);
-    const request = ++previewRequest.current;
-    if (preview?.kind === "ready") void releasePreview(preview.ticket.session);
-    updatePreview({ kind: "loading", title: item.name });
-    void loadPreview(item.id, item.name).then((result) => {
-      if (request === previewRequest.current) updatePreview(result);
-      else if (result.kind === "ready") {
-        void releasePreview(result.ticket.session);
-      }
-    });
-  };
-
-  const closePreview = () => {
-    previewRequest.current++;
-    if (preview?.kind === "ready") void releasePreview(preview.ticket.session);
-    updatePreview(null);
-  };
-
+  const assetsAuthorized = catalog.snapshot?.authorized === true;
+  const items = catalog.snapshot?.items;
   const activeItems = useMemo(
     () =>
-      catalog.kind === "ready"
-        ? catalog.items.filter(
+      items?.filter(
             (item) =>
               item.status !== "淘汰" &&
               item.status !== "仅参考" &&
               item.kind !== "外部资源库" &&
               item.version !== null,
-          )
-        : [],
-    [catalog],
+          ) ?? [],
+    [items],
   );
 
   const categoryCounts = useMemo(() => {
@@ -339,6 +343,72 @@ export function Gallery() {
   const selectedItem =
     selectedIndex >= 0 ? filteredItems[selectedIndex]! : null;
 
+  const selectedVersionKey = assetsAuthorized ? selectedItem?.versionKey : null;
+  const selectedAssetId = selectedItem?.id;
+  useEffect(() => {
+    if (homeMode || !selectedAssetId || !selectedVersionKey) return;
+    const asset = { id: selectedAssetId, versionKey: selectedVersionKey };
+    let active = true;
+    void readAssetDetails(asset).then(
+      (variants) => {
+        if (active) setAssetDetails({ asset, result: { variants } });
+      },
+      (error: unknown) => {
+        if (active) setAssetDetails({ asset, result: { error: assetErrorMessage(error) } });
+      },
+    );
+    return () => { active = false; };
+  }, [selectedAssetId, selectedVersionKey, detailsAttempt, homeMode]);
+
+  const details = selectedItem && assetsAuthorized && assetDetails &&
+    matchesAsset(selectedItem, assetDetails.asset) ? assetDetails.result : null;
+  const variants = details && "variants" in details ? details.variants : [];
+  const selectedVariant = selectedItem && variantChoice &&
+    matchesAsset(selectedItem, variantChoice.asset)
+    ? variants.find((variant) => variant.id === variantChoice.id)
+    : undefined;
+
+  const visiblePreview = preview && !homeMode && selectedItem && assetsAuthorized &&
+    matchesAsset(selectedItem, preview.intent.asset) &&
+    (preview.intent.slot === "card" ? viewMode !== "list" : !inspectorCollapsed)
+    ? preview : null;
+  const cardPreview = visiblePreview?.intent.slot === "card" ? visiblePreview : null;
+  const workbenchPreview = visiblePreview?.intent.slot === "workbench" ? visiblePreview : null;
+
+  useEffect(() => {
+    if (preview && !visiblePreview) stopIfCurrent(preview.intent);
+  }, [preview, visiblePreview, stopIfCurrent]);
+
+  useEffect(() => {
+    const card = cardMediaRef.current?.closest("article");
+    if (!cardPreview || !card) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry && !entry.isIntersecting) stopIfCurrent(cardPreview.intent);
+    }, { root: card.closest(".gallery-scroll") });
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [cardPreview, stopIfCurrent]);
+
+  const showPreview = (
+    item: CatalogItem,
+    slot: "card" | "workbench" = "workbench",
+    variantId = item.id === selectedItem?.id ? selectedVariant?.id ?? null : null,
+  ) => {
+    if (!assetsAuthorized || !item.versionKey) return;
+    setSelectedId(item.id);
+    if (slot === "workbench" && inspectorCollapsed) setInspectorCollapsed(false);
+    play({ asset: { id: item.id, versionKey: item.versionKey }, slot, variantId });
+  };
+
+  const selectVariant = (variant: AssetVariant) => {
+    if (!selectedItem?.versionKey) return;
+    setVariantChoice({
+      asset: { id: selectedItem.id, versionKey: selectedItem.versionKey },
+      id: variant.id,
+    });
+    showPreview(selectedItem, visiblePreview?.intent.slot ?? "workbench", variant.id);
+  };
+
   const cloudLabel =
     catalog.kind === "ready"
       ? "已连接 Notion"
@@ -347,6 +417,10 @@ export function Gallery() {
         : catalog.kind === "failed"
           ? catalog.message
           : "未连接云端";
+  const syncDate = catalog.snapshot ? new Date(catalog.snapshot.syncedAt) : null;
+  const lastSync = syncDate && Number.isFinite(syncDate.getTime())
+    ? syncDate.toLocaleString("zh-CN", { dateStyle: "short", timeStyle: "short" })
+    : null;
 
   const handleSelectCategory = (next: Category) => {
     setCategory(next);
@@ -368,7 +442,7 @@ export function Gallery() {
   };
 
   const handleSelectCard = (item: CatalogItem) => {
-    if (selectedId !== item.id && preview?.kind === "ready") {
+    if (selectedId !== item.id && preview) {
       closePreview();
     }
     setSelectedId(item.id);
@@ -386,8 +460,8 @@ export function Gallery() {
       x: event.clientX,
       y: event.clientY,
       itemId: item.id,
-      canPreview: canPreviewItem(item),
-      isPreviewing: Boolean(preview && preview.title === item.name),
+      canPreview: assetsAuthorized && canPreviewItem(item),
+      isPreviewing: Boolean(visiblePreview && matchesAsset(item, visiblePreview.intent.asset)),
     });
   };
 
@@ -470,7 +544,10 @@ export function Gallery() {
           if (homeMode) setHomeMode(false);
           setInspectorCollapsed((value) => !value);
         }}
-        onToggleHome={() => setHomeMode((value) => !value)}
+        onToggleHome={() => {
+          if (!homeMode) closePreview();
+          setHomeMode((value) => !value);
+        }}
         onRefresh={refresh}
       />
 
@@ -603,6 +680,12 @@ export function Gallery() {
                     )}
                     <span>{cloudLabel}</span>
                   </div>
+                  {lastSync && <p className="studio-last-sync">上次同步 {lastSync}</p>}
+                  {catalog.kind === "failed" && catalog.snapshot && (
+                    <button type="button" className="studio-btn-ghost" onClick={refresh}>
+                      重试连接
+                    </button>
+                  )}
                 </div>
               )}
             </aside>
@@ -745,11 +828,17 @@ export function Gallery() {
                     >
                       <div className="gallery-empty-content">
                         <h2 id="empty-title">
-                          {catalog.kind === "loading"
+                          {catalog.kind === "failed" && !catalog.snapshot
+                            ? cloudLabel
+                            : catalog.kind === "loading" && !catalog.snapshot
                             ? "加载中…"
                             : "暂无素材"}
                         </h2>
-                        {hasFilters && (
+                        {catalog.kind === "failed" && !catalog.snapshot ? (
+                          <button type="button" className="studio-btn-outline" onClick={refresh}>
+                            重试连接
+                          </button>
+                        ) : hasFilters && (
                           <button
                             type="button"
                             className="studio-btn-outline"
@@ -778,6 +867,7 @@ export function Gallery() {
                       const selected = item.id === selectedId;
                       const displayName = getDisplayName(item);
                       const isRenaming = renamingCardId === item.id;
+                      const playing = selected ? cardPreview : null;
                       const subtitle = (
                         category.id === "all" || category.id === "favorites"
                           ? [item.kind, ...item.technology.slice(0, 2)]
@@ -791,8 +881,8 @@ export function Gallery() {
                               selected && "is-selected",
                               viewMode === "list" && "is-list",
                             )}
-                            whileHover={{ y: viewMode === "list" ? 0 : -2 }}
-                            whileTap={{ scale: 0.985 }}
+                            whileHover={{ y: viewMode === "list" || playing ? 0 : -2 }}
+                            whileTap={playing ? undefined : { scale: 0.985 }}
                             transition={SPRING_BOUNCY}
                             onClick={() => handleSelectCard(item)}
                             onContextMenu={(event) =>
@@ -800,12 +890,17 @@ export function Gallery() {
                             }
                           >
                             {viewMode !== "list" && (
-                              <div className="asset-card-media">
-                                <AssetCover
-                                  item={item}
-                                  displayName={displayName}
-                                  index={idx}
-                                />
+                              <div className="asset-card-media" ref={playing ? cardMediaRef : undefined}>
+                                {playing ? (
+                                  <CardPreview preview={playing} title={displayName} />
+                                ) : (
+                                  <AssetCover
+                                    item={item}
+                                    displayName={displayName}
+                                    index={idx}
+                                    canLoad={assetsAuthorized}
+                                  />
+                                )}
                               </div>
                             )}
 
@@ -868,6 +963,23 @@ export function Gallery() {
 
                               {!isRenaming && (
                                 <div className="asset-card-right">
+                                  {viewMode !== "list" && assetsAuthorized && canPreviewItem(item) && (
+                                    <button
+                                      type="button"
+                                      className="asset-card-try"
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        if (playing && playing.kind !== "failed") closePreview();
+                                        else showPreview(item, "card");
+                                      }}
+                                    >
+                                      {playing && playing.kind !== "failed" ? (
+                                        <><Square size={11} aria-hidden="true" />停止</>
+                                      ) : (
+                                        <><Play size={11} aria-hidden="true" />{playing ? "重试预览" : "试用"}</>
+                                      )}
+                                    </button>
+                                  )}
                                   <motion.button
                                     type="button"
                                     className="asset-card-icon-btn"
@@ -929,9 +1041,17 @@ export function Gallery() {
                 assetsRepository={assetsRepository}
                 itemIndex={selectedIndex >= 0 ? selectedIndex : 0}
                 canPreview={
-                  selectedItem !== null && canPreviewItem(selectedItem)
+                  assetsAuthorized && selectedItem !== null && canPreviewItem(selectedItem)
                 }
-                preview={preview}
+                preview={workbenchPreview}
+                variants={variants}
+                selectedVariant={selectedVariant}
+                detailsError={details && "error" in details ? details.error : undefined}
+                onSelectVariant={selectVariant}
+                onRetryDetails={() => {
+                  setAssetDetails(null);
+                  setDetailsAttempt((value) => value + 1);
+                }}
                 onOpenPreview={showPreview}
                 onClosePreview={closePreview}
                 onRename={handleRenameAsset}
@@ -961,8 +1081,9 @@ export function Gallery() {
                 target,
                 getDisplayName(target),
                 assetsRepository,
+                target.id === selectedItem?.id ? selectedVariant : undefined,
               ),
-            );
+            ).catch(() => undefined);
           }
         }}
       />

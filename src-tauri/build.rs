@@ -1,7 +1,10 @@
 fn main() {
     let manifest = tauri_build::AppManifest::new().commands(&[
+        "read_catalog",
         "load_catalog",
         "open_preview",
+        "read_asset_details",
+        "read_variant_snippet",
         "close_preview",
         "load_cover",
         "load_studio_config",

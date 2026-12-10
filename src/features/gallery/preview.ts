@@ -1,14 +1,35 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 interface PreviewTicket {
   url: string;
   session: string;
 }
 
-export type PreviewState =
-  | { kind: "loading"; title: string }
-  | { kind: "ready"; title: string; ticket: PreviewTicket }
-  | { kind: "failed"; title: string; message: string };
+export interface AssetRef {
+  id: string;
+  versionKey: string;
+}
+
+export interface AssetVariant {
+  id: string;
+  label: string;
+  description: string;
+}
+
+interface PreviewIntent {
+  asset: AssetRef;
+  variantId: string | null;
+  slot: "card" | "workbench";
+}
+
+type OpenResult =
+  | { kind: "ready"; ticket: PreviewTicket }
+  | { kind: "failed"; message: string };
+
+export type PreviewState = ({ kind: "loading" } | OpenResult) & {
+  intent: PreviewIntent;
+};
 
 export interface PublicStudioConfig {
   assetsRepository: string | null;
@@ -21,47 +42,128 @@ const messages = new Map<unknown, string>([
   ["accessDenied", "无权读取素材"],
   ["missingVersion", "素材版本缺失"],
   ["invalidAsset", "素材校验失败"],
+  ["unknownVariant", "找不到此样式"],
 ]);
 
-const coverCache = new Map<string, string | null>();
+const coverCache = new Map<string, string>();
 const coverInFlight = new Map<string, Promise<string | null>>();
 const LOCAL_NAMES_KEY = "pds.customNames.v1";
 
-export async function loadPreview(id: string, title: string): Promise<PreviewState> {
+export function assetErrorMessage(error: unknown) {
+  return messages.get(error) ?? "无法加载素材";
+}
+
+async function loadPreview({ asset, variantId }: PreviewIntent): Promise<OpenResult> {
   try {
-    const ticket = await invoke<PreviewTicket>("open_preview", { id });
-    return { kind: "ready", title, ticket };
+    const ticket = await invoke<PreviewTicket>("open_preview", { ...asset, variantId });
+    return { kind: "ready", ticket };
   } catch (error: unknown) {
-    return { kind: "failed", title, message: messages.get(error) ?? "无法加载预览" };
+    return { kind: "failed", message: assetErrorMessage(error) };
   }
 }
 
-export function releasePreview(session: string) {
+function releasePreview(session: string) {
   return invoke("close_preview", { session }).catch(() => undefined);
 }
 
-export function loadCover(id: string, cacheKey: string): Promise<string | null> {
+function sameAsset(left: AssetRef, right: AssetRef) {
+  return left.id === right.id && left.versionKey === right.versionKey;
+}
+
+export function usePreviewPlayback() {
+  const [preview, setPreview] = useState<PreviewState | null>(null);
+  const wanted = useRef<PreviewIntent | null>(null);
+  const active = useRef<Extract<OpenResult, { kind: "ready" }> & {
+    intent: PreviewIntent;
+  } | null>(null);
+  const running = useRef(false);
+
+  const reconcile = useCallback(async () => {
+    if (running.current) return;
+    running.current = true;
+    try {
+      for (;;) {
+        const intent = wanted.current;
+        const current = active.current;
+        if (current && (!intent || !sameAsset(intent.asset, current.intent.asset))) {
+          active.current = null;
+          await releasePreview(current.ticket.session);
+          continue;
+        }
+        if (!intent) return;
+        const result = current && current.intent.variantId === intent.variantId
+          ? { kind: "ready" as const, ticket: current.ticket }
+          : await loadPreview(intent);
+        if (result.kind === "ready") active.current = { ...result, intent };
+        if (wanted.current !== intent) continue;
+        if (result.kind === "failed" && current) {
+          active.current = null;
+          await releasePreview(current.ticket.session);
+          if (wanted.current !== intent) continue;
+        }
+        setPreview({ ...result, intent });
+        return;
+      }
+    } finally {
+      running.current = false;
+    }
+  }, []);
+
+  const play = useCallback((intent: PreviewIntent) => {
+    wanted.current = intent;
+    const current = active.current;
+    setPreview(
+      !running.current && current && sameAsset(intent.asset, current.intent.asset) &&
+        current.intent.variantId === intent.variantId
+        ? { kind: "ready", ticket: current.ticket, intent }
+        : { kind: "loading", intent },
+    );
+    void reconcile();
+  }, [reconcile]);
+
+  const stopIfCurrent = useCallback((intent: PreviewIntent | null) => {
+    if (intent && wanted.current !== intent) return;
+    wanted.current = null;
+    setPreview(null);
+    void reconcile();
+  }, [reconcile]);
+  const stop = useCallback(() => stopIfCurrent(null), [stopIfCurrent]);
+
+  useEffect(() => () => {
+    wanted.current = null;
+    void reconcile();
+  }, [reconcile]);
+
+  return { preview, play, stop, stopIfCurrent };
+}
+
+export function readAssetDetails(asset: AssetRef) {
+  return invoke<AssetVariant[]>("read_asset_details", { ...asset });
+}
+
+export function readVariantSnippet(asset: AssetRef, variantId: string) {
+  return invoke<string>("read_variant_snippet", { ...asset, variantId });
+}
+
+export function loadCover(id: string, versionKey: string): Promise<string | null> {
   if (!isTauri()) return Promise.resolve(null);
-  if (coverCache.has(cacheKey)) {
-    return Promise.resolve(coverCache.get(cacheKey) ?? null);
-  }
-  const pending = coverInFlight.get(cacheKey);
+  const cached = coverCache.get(versionKey);
+  if (cached) return Promise.resolve(cached);
+  const pending = coverInFlight.get(versionKey);
   if (pending) return pending;
 
-  const request = invoke<string>("load_cover", { id })
+  const request = invoke<string>("load_cover", { id, versionKey })
     .then((dataUrl) => {
-      coverCache.set(cacheKey, dataUrl);
+      if (coverCache.size >= 64) coverCache.clear();
+      coverCache.set(versionKey, dataUrl);
       return dataUrl;
     })
-    .catch(() => {
-      coverCache.set(cacheKey, null);
-      return null;
-    })
+    .catch(() => null)
     .finally(() => {
-      coverInFlight.delete(cacheKey);
+      coverInFlight.delete(versionKey);
     });
 
-  coverInFlight.set(cacheKey, request);
+  coverInFlight.set(versionKey, request);
   return request;
 }
 

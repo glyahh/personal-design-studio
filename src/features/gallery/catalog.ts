@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useState } from "react";
 
 export interface CatalogItem {
   id: string;
@@ -14,12 +15,20 @@ export interface CatalogItem {
   license: string;
   lastEdited: string;
   version: { path: string; commitSha: string } | null;
+  versionKey: string | null;
 }
 
-export type CatalogState =
-  | { kind: "local" | "loading" }
-  | { kind: "ready"; items: CatalogItem[] }
-  | { kind: "failed"; message: string };
+interface CatalogSnapshot {
+  syncedAt: string;
+  items: CatalogItem[];
+  authorized: boolean;
+}
+
+type CatalogState =
+  | { kind: "local"; snapshot: null }
+  | { kind: "loading"; snapshot: CatalogSnapshot | null }
+  | { kind: "ready"; snapshot: CatalogSnapshot }
+  | { kind: "failed"; snapshot: CatalogSnapshot | null; message: string };
 
 const statusMessages = new Map<unknown, string>([
   ["missingConfig", "未配置 Notion 数据源"],
@@ -34,14 +43,50 @@ const statusMessages = new Map<unknown, string>([
 
 let loading: Promise<CatalogState> | undefined;
 
-export function initialCatalogState(): CatalogState {
-  return { kind: isTauri() ? "loading" : "local" };
+function readCatalog() {
+  return invoke<CatalogSnapshot | null>("read_catalog").catch(() => null);
 }
 
-export function loadCatalog(): Promise<CatalogState> {
-  loading ??= invoke<CatalogItem[]>("load_catalog")
-    .then((items): CatalogState => ({ kind: "ready", items }))
-    .catch((error: unknown): CatalogState => ({ kind: "failed", message: statusMessages.get(error) ?? "无法连接 Notion" }))
+function loadCatalog(): Promise<CatalogState> {
+  loading ??= invoke<CatalogSnapshot>("load_catalog")
+    .then((snapshot): CatalogState => ({ kind: "ready", snapshot }))
+    .catch(async (error: unknown): Promise<CatalogState> => ({
+      kind: "failed",
+      message: statusMessages.get(error) ?? "无法连接 Notion",
+      snapshot: await readCatalog(),
+    }))
     .finally(() => { loading = undefined; });
   return loading;
+}
+
+export function useCatalog() {
+  const [catalog, setCatalog] = useState<CatalogState>(() => ({
+    kind: isTauri() ? "loading" : "local",
+    snapshot: null,
+  }));
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    void readCatalog().then((snapshot) => {
+      if (active && snapshot) {
+        setCatalog((current) =>
+          current.kind === "loading" && !current.snapshot
+            ? { ...current, snapshot }
+            : current,
+        );
+      }
+    });
+    void loadCatalog().then((result) => {
+      if (active) setCatalog(result);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const refresh = useCallback(() => {
+    setCatalog((current) => ({ kind: "loading", snapshot: current.snapshot }));
+    void loadCatalog().then(setCatalog);
+  }, []);
+
+  return { catalog, refresh };
 }

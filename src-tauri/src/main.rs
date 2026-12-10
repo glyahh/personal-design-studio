@@ -18,7 +18,7 @@ mod windows_preview;
 
 #[derive(Default)]
 struct Studio {
-    versions: RwLock<HashMap<String, catalog::AssetVersion>>,
+    catalog: catalog::CatalogState,
     previews: Arc<asset_preview::PreviewServer>,
     names_file: RwLock<Option<PathBuf>>,
     custom_names: RwLock<HashMap<String, String>>,
@@ -29,26 +29,25 @@ fn is_gallery(window: &WebviewWindow) -> bool {
 }
 
 #[tauri::command]
-async fn load_catalog(
+async fn read_catalog(
     window: WebviewWindow,
     studio: State<'_, Studio>,
-) -> Result<Vec<catalog::CatalogItem>, notion::CatalogError> {
+) -> Result<Option<catalog::CatalogSnapshot>, notion::CatalogError> {
     if !is_gallery(&window) {
         return Err(notion::CatalogError::UntrustedWindow);
     }
-    let items = notion::load().await?;
-    let versions = items
-        .iter()
-        .filter(|item| {
-            item.kind != "外部资源库" && !matches!(item.status.as_str(), "仅参考" | "淘汰")
-        })
-        .filter_map(|item| Some((item.id.clone(), item.version.clone()?)))
-        .collect();
-    *studio
-        .versions
-        .write()
-        .map_err(|_| notion::CatalogError::IncompleteResponse)? = versions;
-    Ok(items)
+    studio.catalog.read()
+}
+
+#[tauri::command]
+async fn load_catalog(
+    window: WebviewWindow,
+    studio: State<'_, Studio>,
+) -> Result<catalog::CatalogSnapshot, notion::CatalogError> {
+    if !is_gallery(&window) {
+        return Err(notion::CatalogError::UntrustedWindow);
+    }
+    studio.catalog.refresh().await
 }
 
 #[tauri::command]
@@ -56,18 +55,52 @@ async fn open_preview(
     window: WebviewWindow,
     studio: State<'_, Studio>,
     id: String,
+    version_key: String,
+    variant_id: Option<String>,
 ) -> Result<asset_preview::PreviewTicket, asset_preview::PreviewError> {
-    if !is_gallery(&window) {
+    let grant = preview_grant(&window, &studio, &id, &version_key)?;
+    studio.previews.open(grant, variant_id.as_deref()).await
+}
+
+fn preview_grant(
+    window: &WebviewWindow,
+    studio: &Studio,
+    id: &str,
+    version_key: &str,
+) -> Result<catalog::AuthorizedAsset, asset_preview::PreviewError> {
+    if !is_gallery(window) {
         return Err(asset_preview::PreviewError::AccessDenied);
     }
-    let version = studio
-        .versions
-        .read()
-        .map_err(|_| asset_preview::PreviewError::ServerUnavailable)?
-        .get(&id)
-        .cloned()
-        .ok_or(asset_preview::PreviewError::MissingVersion)?;
-    studio.previews.open(version).await
+    studio
+        .catalog
+        .authorize(id, Some(version_key))
+        .ok_or(asset_preview::PreviewError::MissingVersion)
+}
+
+#[tauri::command]
+async fn read_asset_details(
+    window: WebviewWindow,
+    studio: State<'_, Studio>,
+    id: String,
+    version_key: String,
+) -> Result<Vec<asset_preview::VariantSummary>, asset_preview::PreviewError> {
+    let grant = preview_grant(&window, &studio, &id, &version_key)?;
+    studio.previews.describe(grant).await
+}
+
+#[tauri::command]
+async fn read_variant_snippet(
+    window: WebviewWindow,
+    studio: State<'_, Studio>,
+    id: String,
+    version_key: String,
+    variant_id: String,
+) -> Result<String, asset_preview::PreviewError> {
+    let grant = preview_grant(&window, &studio, &id, &version_key)?;
+    studio
+        .previews
+        .read_variant_snippet(grant, &variant_id)
+        .await
 }
 
 #[tauri::command]
@@ -82,18 +115,10 @@ async fn load_cover(
     window: WebviewWindow,
     studio: State<'_, Studio>,
     id: String,
+    version_key: String,
 ) -> Result<String, asset_preview::PreviewError> {
-    if !is_gallery(&window) {
-        return Err(asset_preview::PreviewError::AccessDenied);
-    }
-    let version = studio
-        .versions
-        .read()
-        .map_err(|_| asset_preview::PreviewError::ServerUnavailable)?
-        .get(&id)
-        .cloned()
-        .ok_or(asset_preview::PreviewError::MissingVersion)?;
-    studio.previews.load_cover(version).await
+    let grant = preview_grant(&window, &studio, &id, &version_key)?;
+    studio.previews.load_cover(grant).await
 }
 
 #[tauri::command]
@@ -195,10 +220,12 @@ fn apply_windows_transparent_border(window: &WebviewWindow) {
 
 fn main() -> tauri::Result<()> {
     tauri::Builder::default()
-        .manage(Studio::default())
         .invoke_handler(tauri::generate_handler![
+            read_catalog,
             load_catalog,
             open_preview,
+            read_asset_details,
+            read_variant_snippet,
             close_preview,
             load_cover,
             load_studio_config,
@@ -212,6 +239,10 @@ fn main() -> tauri::Result<()> {
             }
         }))
         .setup(|app| {
+            app.manage(Studio {
+                catalog: catalog::CatalogState::new(app.path().app_local_data_dir().ok()),
+                ..Studio::default()
+            });
             let executable = std::env::current_exe()?;
             let install_directory = executable.parent().ok_or("missing application directory")?;
             let webview_data = install_directory.join("WebView2");

@@ -4,6 +4,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, RwLock,
     },
+    time::Duration,
 };
 
 use axum::{
@@ -22,19 +23,27 @@ use sha2::{Digest, Sha256};
 use tokio::{
     net::TcpListener,
     sync::{Mutex, OnceCell},
+    time::{timeout_at, Instant},
 };
 use uuid::Uuid;
 
-use crate::{catalog::AssetVersion, config, notion, preview_manifest};
+use crate::{
+    catalog::AuthorizedAsset,
+    notion,
+    preview_manifest::{self, PreviewFile, PreviewManifest},
+};
 
+pub use preview_manifest::VariantSummary;
+
+const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 const MAX_METADATA_BYTES: usize = 3 * 1024 * 1024;
 const MAX_COVER_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CACHED_COVERS: usize = 64;
+const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PreviewError {
-    MissingConfig,
     MissingCredential,
     CredentialUnavailable,
     AccessDenied,
@@ -63,9 +72,27 @@ pub struct PreviewServer {
 type ActivePreview = Arc<RwLock<Option<Preview>>>;
 
 struct Preview {
+    grant: AuthorizedAsset,
+    manifest: Arc<PreviewManifest>,
     session: String,
     resources: HashMap<String, Resource>,
     policy: String,
+}
+
+impl Preview {
+    fn matches(&self, grant: &AuthorizedAsset) -> bool {
+        self.grant.is_valid()
+            && self.grant.repository == grant.repository
+            && self.grant.version == grant.version
+    }
+
+    fn resource(&self, session: &str, path: &str) -> Option<&Resource> {
+        if self.session == session && self.grant.is_valid() {
+            self.resources.get(path)
+        } else {
+            None
+        }
+    }
 }
 
 struct Resource {
@@ -82,6 +109,45 @@ struct GitHubFile {
     size: usize,
     encoding: String,
     content: Option<String>,
+}
+
+struct AssetSource<'a> {
+    grant: &'a AuthorizedAsset,
+    client: &'static Client,
+    token: String,
+}
+
+impl<'a> AssetSource<'a> {
+    async fn new(grant: &'a AuthorizedAsset) -> Result<Self, PreviewError> {
+        ensure_authorized(grant)?;
+        let (token, client) = tauri::async_runtime::spawn_blocking(|| {
+            let token = credential()?;
+            let client = notion::cloud_client().map_err(|_| PreviewError::ConnectionFailed)?;
+            Ok::<_, PreviewError>((token, client))
+        })
+        .await
+        .map_err(|_| PreviewError::ServerUnavailable)??;
+        Ok(Self {
+            grant,
+            client,
+            token,
+        })
+    }
+
+    async fn read(&self, file: &str, maximum: usize) -> Result<Bytes, PreviewError> {
+        read_asset(self.client, &self.token, self.grant, file, maximum).await
+    }
+
+    async fn manifest(&self) -> Result<PreviewManifest, PreviewError> {
+        let bytes = self.read("manifest.json", MAX_MANIFEST_BYTES).await?;
+        preview_manifest::decode(&bytes).map_err(|_| PreviewError::InvalidAsset)
+    }
+
+    async fn read_verified(&self, file: &PreviewFile) -> Result<Bytes, PreviewError> {
+        let bytes = self.read(&file.path, file.bytes).await?;
+        check_integrity(file, &bytes)?;
+        Ok(bytes)
+    }
 }
 
 impl PreviewServer {
@@ -107,79 +173,153 @@ impl PreviewServer {
             return false;
         };
         self.active.read().is_ok_and(|active| {
-            active.as_ref().is_some_and(|preview| {
-                preview.session == session && preview.resources.contains_key(file)
-            })
+            active
+                .as_ref()
+                .is_some_and(|preview| preview.resource(session, file).is_some())
         })
     }
 
-    pub async fn open(&self, version: AssetVersion) -> Result<PreviewTicket, PreviewError> {
+    pub async fn open(
+        &self,
+        grant: AuthorizedAsset,
+        variant_id: Option<&str>,
+    ) -> Result<PreviewTicket, PreviewError> {
         if !self.guard_ready.load(Ordering::Acquire) {
             return Err(PreviewError::ServerUnavailable);
         }
-        let _opening = self.opening.lock().await;
-        let repo = config::load()
-            .assets_repository()
-            .ok_or(PreviewError::MissingConfig)?;
-        let token = credential()?;
-        let client = notion::cloud_client().map_err(|_| PreviewError::ConnectionFailed)?;
-        let port = *self.port.get_or_try_init(|| self.listen()).await?;
-        *self
-            .active
-            .write()
-            .map_err(|_| PreviewError::ServerUnavailable)? = None;
+        let deadline = Instant::now() + OPEN_TIMEOUT;
+        timeout_at(
+            deadline,
+            self.open_with_deadline(grant, variant_id, deadline),
+        )
+        .await
+        .map_err(|_| PreviewError::ConnectionFailed)?
+    }
 
-        let bytes =
-            read_asset(client, &token, &repo, &version, "manifest.json", 256 * 1024).await?;
-        let manifest = preview_manifest::decode(&bytes).map_err(|_| PreviewError::InvalidAsset)?;
-        let mut resources = HashMap::new();
-        for file in manifest.files {
-            let mime = resource_mime(&file.path).ok_or(PreviewError::InvalidAsset)?;
-            let bytes = read_asset(client, &token, &repo, &version, &file.path, file.bytes).await?;
-            if bytes.len() != file.bytes
-                || !format!("{:x}", Sha256::digest(&bytes)).eq_ignore_ascii_case(&file.sha256)
-            {
-                return Err(PreviewError::InvalidAsset);
+    async fn open_with_deadline(
+        &self,
+        grant: AuthorizedAsset,
+        variant_id: Option<&str>,
+        deadline: Instant,
+    ) -> Result<PreviewTicket, PreviewError> {
+        let _opening = self.opening.lock().await;
+        ensure_authorized(&grant)?;
+        let port = *self.port.get_or_try_init(|| self.listen()).await?;
+        {
+            let mut active = self
+                .active
+                .write()
+                .map_err(|_| PreviewError::ServerUnavailable)?;
+            ensure_open(&grant, deadline)?;
+            if let Some(preview) = active.as_mut().filter(|preview| preview.matches(&grant)) {
+                let entry = preview_entry(&preview.manifest, variant_id)?;
+                let (ticket, policy) = new_ticket(port, entry);
+                preview.session = ticket.session.clone();
+                preview.policy = policy;
+                preview.grant = grant;
+                return Ok(ticket);
             }
-            resources.insert(file.path, Resource { mime, bytes });
+            *active = None;
         }
 
-        let session = Uuid::new_v4().simple().to_string();
-        let origin = format!("http://127.0.0.1:{port}/{session}/");
-        let policy = preview_policy(&origin);
-        let url = format!("{origin}{}", manifest.entry);
-        *self
+        let source = AssetSource::new(&grant).await?;
+        let manifest = source.manifest().await?;
+        let entry = preview_entry(&manifest, variant_id)?;
+        let mut resources = HashMap::new();
+        for file in &manifest.files {
+            let mime = resource_mime(&file.path).ok_or(PreviewError::InvalidAsset)?;
+            let bytes = source.read_verified(file).await?;
+            resources.insert(file.path.clone(), Resource { mime, bytes });
+        }
+
+        let (ticket, policy) = new_ticket(port, entry);
+        let mut active = self
             .active
             .write()
-            .map_err(|_| PreviewError::ServerUnavailable)? = Some(Preview {
-            session: session.clone(),
+            .map_err(|_| PreviewError::ServerUnavailable)?;
+        ensure_open(&grant, deadline)?;
+        *active = Some(Preview {
+            grant,
+            manifest: Arc::new(manifest),
+            session: ticket.session.clone(),
             resources,
             policy,
         });
-        Ok(PreviewTicket { url, session })
+        Ok(ticket)
     }
 
-    pub async fn load_cover(&self, version: AssetVersion) -> Result<String, PreviewError> {
-        let key = format!("{}@{}", version.path, version.commit_sha);
+    pub async fn describe(
+        &self,
+        grant: AuthorizedAsset,
+    ) -> Result<Vec<VariantSummary>, PreviewError> {
+        let manifest = match self.cached_manifest(&grant)? {
+            Some(manifest) => manifest,
+            None => Arc::new(AssetSource::new(&grant).await?.manifest().await?),
+        };
+        ensure_authorized(&grant)?;
+        Ok(manifest
+            .variants
+            .iter()
+            .map(|variant| variant.summary.clone())
+            .collect())
+    }
+
+    pub async fn read_variant_snippet(
+        &self,
+        grant: AuthorizedAsset,
+        variant_id: &str,
+    ) -> Result<String, PreviewError> {
+        let source = AssetSource::new(&grant).await?;
+        let manifest = match self.cached_manifest(&grant)? {
+            Some(manifest) => manifest,
+            None => Arc::new(source.manifest().await?),
+        };
+        let variant = manifest
+            .variant(variant_id)
+            .ok_or(PreviewError::InvalidAsset)?;
+        let bytes = source.read_verified(&variant.snippet).await?;
+        let text = String::from_utf8(bytes.to_vec()).map_err(|_| PreviewError::InvalidAsset)?;
+        ensure_authorized(&grant)?;
+        Ok(text)
+    }
+
+    fn cached_manifest(
+        &self,
+        grant: &AuthorizedAsset,
+    ) -> Result<Option<Arc<PreviewManifest>>, PreviewError> {
+        ensure_authorized(grant)?;
+        let active = self
+            .active
+            .read()
+            .map_err(|_| PreviewError::ServerUnavailable)?;
+        Ok(active
+            .as_ref()
+            .filter(|preview| preview.matches(grant))
+            .map(|preview| preview.manifest.clone()))
+    }
+
+    pub async fn load_cover(&self, grant: AuthorizedAsset) -> Result<String, PreviewError> {
+        ensure_authorized(&grant)?;
+        let key = format!(
+            "{}/{}@{}",
+            grant.repository, grant.version.path, grant.version.commit_sha
+        );
         if let Ok(cache) = self.covers.read() {
             if let Some(cached) = cache.get(&key) {
+                ensure_authorized(&grant)?;
                 return Ok(cached.clone());
             }
         }
-        let repo = config::load()
-            .assets_repository()
-            .ok_or(PreviewError::MissingConfig)?;
-        let token = credential()?;
-        let client = notion::cloud_client().map_err(|_| PreviewError::ConnectionFailed)?;
-        let manifest_bytes =
-            read_asset(client, &token, &repo, &version, "manifest.json", 256 * 1024).await?;
-        let manifest =
-            preview_manifest::decode(&manifest_bytes).map_err(|_| PreviewError::InvalidAsset)?;
+        let source = AssetSource::new(&grant).await?;
+        let manifest = match self.cached_manifest(&grant)? {
+            Some(manifest) => manifest,
+            None => Arc::new(source.manifest().await?),
+        };
         let cover_path = manifest.cover.as_deref().unwrap_or("cover.webp");
         let mime = cover_mime(cover_path).ok_or(PreviewError::InvalidAsset)?;
-        let image_bytes =
-            read_asset(client, &token, &repo, &version, cover_path, MAX_COVER_BYTES).await?;
+        let image_bytes = source.read(cover_path, MAX_COVER_BYTES).await?;
         let data_url = format!("data:{mime};base64,{}", BASE64.encode(&image_bytes));
+        ensure_authorized(&grant)?;
         if let Ok(mut cache) = self.covers.write() {
             if cache.len() >= MAX_CACHED_COVERS {
                 cache.clear();
@@ -219,6 +359,50 @@ impl PreviewServer {
     }
 }
 
+fn ensure_authorized(grant: &AuthorizedAsset) -> Result<(), PreviewError> {
+    if grant.is_valid() {
+        Ok(())
+    } else {
+        Err(PreviewError::AccessDenied)
+    }
+}
+
+fn ensure_open(grant: &AuthorizedAsset, deadline: Instant) -> Result<(), PreviewError> {
+    if Instant::now() >= deadline {
+        return Err(PreviewError::ConnectionFailed);
+    }
+    ensure_authorized(grant)
+}
+
+fn preview_entry<'a>(
+    manifest: &'a PreviewManifest,
+    variant_id: Option<&str>,
+) -> Result<&'a str, PreviewError> {
+    match variant_id {
+        None => Ok(&manifest.entry),
+        Some(id) => manifest
+            .variant(id)
+            .map(|variant| variant.entry.as_str())
+            .ok_or(PreviewError::InvalidAsset),
+    }
+}
+
+fn new_ticket(port: u16, entry: &str) -> (PreviewTicket, String) {
+    let session = Uuid::new_v4().simple().to_string();
+    let origin = format!("http://127.0.0.1:{port}/{session}/");
+    let url = format!("{origin}{entry}");
+    (PreviewTicket { url, session }, preview_policy(&origin))
+}
+
+fn check_integrity(file: &PreviewFile, bytes: &[u8]) -> Result<(), PreviewError> {
+    if bytes.len() != file.bytes
+        || !format!("{:x}", Sha256::digest(bytes)).eq_ignore_ascii_case(&file.sha256)
+    {
+        return Err(PreviewError::InvalidAsset);
+    }
+    Ok(())
+}
+
 async fn no_store(mut response: Response) -> Response {
     response
         .headers_mut()
@@ -240,10 +424,10 @@ async fn serve(State(active): State<ActivePreview>, uri: Uri) -> Response {
     let Ok(active) = active.read() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    let Some(preview) = active.as_ref().filter(|preview| preview.session == session) else {
+    let Some(preview) = active.as_ref() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Some(resource) = preview.resources.get(asset) else {
+    let Some(resource) = preview.resource(session, asset) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     Response::builder()
@@ -277,12 +461,13 @@ fn credential() -> Result<String, PreviewError> {
 async fn read_asset(
     client: &Client,
     token: &str,
-    repo: &str,
-    version: &AssetVersion,
+    grant: &AuthorizedAsset,
     file: &str,
     maximum: usize,
 ) -> Result<Bytes, PreviewError> {
-    let repo_api = format!("https://api.github.com/repos/{repo}");
+    ensure_authorized(grant)?;
+    let repo_api = format!("https://api.github.com/repos/{}", grant.repository);
+    let version = &grant.version;
     let path = format!("{}/{}", version.path, file);
     let mut endpoint =
         Url::parse(&format!("{repo_api}/contents/")).map_err(|_| PreviewError::InvalidAsset)?;
@@ -317,6 +502,7 @@ async fn read_asset(
             if metadata.sha.len() == 40
                 && metadata.sha.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
         {
+            ensure_authorized(grant)?;
             let response = client
                 .get(format!("{repo_api}/git/blobs/{}", metadata.sha))
                 .bearer_auth(token)
@@ -332,6 +518,7 @@ async fn read_asset(
     if bytes.len() != metadata.size {
         return Err(PreviewError::InvalidAsset);
     }
+    ensure_authorized(grant)?;
     Ok(bytes)
 }
 

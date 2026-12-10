@@ -19,7 +19,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AssetCover } from "@/components/studio/AssetCover";
 import { GlyphBackground } from "@/components/ui/backgrounds-glyph";
 import type { CatalogItem } from "@/features/gallery/catalog";
-import type { PreviewState } from "@/features/gallery/preview";
+import {
+  assetErrorMessage,
+  readVariantSnippet,
+  type AssetVariant,
+  type PreviewState,
+} from "@/features/gallery/preview";
 import { cn } from "@/lib/utils";
 
 type ViewportMode = "desktop" | "tablet" | "mobile";
@@ -33,6 +38,11 @@ interface PreviewWorkbenchProps {
   itemIndex: number;
   canPreview: boolean;
   preview: PreviewState | null;
+  variants: readonly AssetVariant[];
+  selectedVariant?: AssetVariant;
+  detailsError?: string;
+  onSelectVariant: (variant: AssetVariant) => void;
+  onRetryDetails: () => void;
   onOpenPreview: (item: CatalogItem) => void;
   onClosePreview: () => void;
   onRename: (id: string, nextName: string) => void;
@@ -66,6 +76,7 @@ export function buildAgentInstruction(
   item: CatalogItem,
   displayName: string,
   assetsRepository: string | null,
+  variant?: AssetVariant,
 ) {
   const lines = [`素材：${displayName}`, `分类：${item.kind}`];
   if (item.technology.length > 0) {
@@ -77,6 +88,10 @@ export function buildAgentInstruction(
     }
     lines.push(`路径：${item.version.path}`);
     lines.push(`SHA：${item.version.commitSha}`);
+    if (variant) {
+      lines.push(`样式：${variant.label} (${variant.id})`);
+      lines.push(`片段：${item.version.path}/src/variants/${variant.id}.html`);
+    }
   }
   if (item.license) {
     lines.push(`授权：${shortLicense(item.license)}`);
@@ -90,8 +105,8 @@ export function buildAgentInstruction(
 
 export async function copyText(text: string) {
   if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text);
-    return;
+    const written = await navigator.clipboard.writeText(text).then(() => true, () => false);
+    if (written) return;
   }
   const area = document.createElement("textarea");
   area.value = text;
@@ -100,8 +115,27 @@ export async function copyText(text: string) {
   area.style.opacity = "0";
   document.body.append(area);
   area.select();
-  document.execCommand("copy");
-  area.remove();
+  try {
+    if (!document.execCommand("copy")) throw new Error("clipboard unavailable");
+  } finally {
+    area.remove();
+  }
+}
+
+export function PreviewFrame({
+  url,
+  title,
+  className,
+}: { url: string; title: string; className?: string }) {
+  return (
+    <iframe
+      className={className}
+      title={title}
+      src={url}
+      sandbox="allow-scripts"
+      referrerPolicy="no-referrer"
+    />
+  );
 }
 
 export function PreviewWorkbench({
@@ -112,6 +146,11 @@ export function PreviewWorkbench({
   itemIndex,
   canPreview,
   preview,
+  variants,
+  selectedVariant,
+  detailsError,
+  onSelectVariant,
+  onRetryDetails,
   onOpenPreview,
   onClosePreview,
   onRename,
@@ -121,13 +160,46 @@ export function PreviewWorkbench({
   const [fullscreen, setFullscreen] = useState(false);
   const [tab, setTab] = useState<DetailTab>("prompt");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState(false);
+  const copyRequest = useRef(0);
+  const copyTimer = useRef<number>(undefined);
+  const [snippetAttempt, setSnippetAttempt] = useState(0);
+  const [snippet, setSnippet] = useState<{
+    identity: string;
+    result: { text: string } | { error: string };
+  } | null>(null);
   const [editingTitle, setEditingTitle] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const titleInputRef = useRef<HTMLInputElement>(null);
 
   const previewMatchesItem = Boolean(
-    item && preview && preview.title === item.name,
+    item && preview && preview.intent.asset.id === item.id &&
+      preview.intent.asset.versionKey === item.versionKey,
   );
+  const showingFullscreen = fullscreen && previewMatchesItem && preview?.kind === "ready";
+  const itemId = item?.id;
+  const versionKey = canPreview ? item?.versionKey : null;
+  const variantId = selectedVariant?.id;
+  const snippetIdentity = itemId && versionKey && variantId
+    ? JSON.stringify([itemId, versionKey, variantId]) : null;
+  const currentSnippet = snippetIdentity && snippet?.identity === snippetIdentity
+    ? snippet.result : null;
+
+  useEffect(() => {
+    if (!itemId || !versionKey || !variantId || !snippetIdentity) return;
+    let active = true;
+    void readVariantSnippet({ id: itemId, versionKey }, variantId).then(
+      (text) => {
+        if (active) setSnippet({ identity: snippetIdentity, result: { text } });
+      },
+      (error: unknown) => {
+        if (active) {
+          setSnippet({ identity: snippetIdentity, result: { error: assetErrorMessage(error) } });
+        }
+      },
+    );
+    return () => { active = false; };
+  }, [itemId, versionKey, variantId, snippetIdentity, snippetAttempt]);
 
   useEffect(() => {
     setFullscreen(false);
@@ -135,6 +207,15 @@ export function PreviewWorkbench({
     setReplayKey(0);
     setEditingTitle(false);
   }, [item?.id]);
+
+  useEffect(() => {
+    setCopiedKey(null);
+    setCopyError(false);
+    return () => {
+      copyRequest.current++;
+      window.clearTimeout(copyTimer.current);
+    };
+  }, [itemId, versionKey, variantId]);
 
   useEffect(() => {
     if (!editingTitle) return;
@@ -154,8 +235,8 @@ export function PreviewWorkbench({
   }, [fullscreen]);
 
   const instruction = useMemo(
-    () => (item ? buildAgentInstruction(item, displayName, assetsRepository) : ""),
-    [item, displayName, assetsRepository],
+    () => (item ? buildAgentInstruction(item, displayName, assetsRepository, selectedVariant) : ""),
+    [item, displayName, assetsRepository, selectedVariant],
   );
   const instructionLines = useMemo(
     () => (instruction ? instruction.split("\n") : []),
@@ -163,11 +244,16 @@ export function PreviewWorkbench({
   );
 
   const handleCopy = (key: string, text: string) => {
+    const request = ++copyRequest.current;
+    window.clearTimeout(copyTimer.current);
+    setCopiedKey(null);
+    setCopyError(false);
     void copyText(text).then(() => {
+      if (copyRequest.current !== request) return;
       setCopiedKey(key);
-      window.setTimeout(() => {
-        setCopiedKey((current) => (current === key ? null : current));
-      }, 1800);
+      copyTimer.current = window.setTimeout(() => setCopiedKey(null), 1800);
+    }).catch(() => {
+      if (copyRequest.current === request) setCopyError(true);
     });
   };
 
@@ -298,6 +384,7 @@ export function PreviewWorkbench({
             displayName={displayName}
             index={itemIndex}
             large
+            canLoad={canPreview}
           />
         </div>
       );
@@ -328,12 +415,10 @@ export function PreviewWorkbench({
 
     return (
       <div className={cn("stage-iframe-shell", `viewport-${viewport}`)}>
-        <iframe
+        <PreviewFrame
           key={`${preview.ticket.session}-${replayKey}`}
           title={displayName}
-          src={preview.ticket.url}
-          sandbox="allow-scripts"
-          referrerPolicy="no-referrer"
+          url={preview.ticket.url}
         />
       </div>
     );
@@ -349,13 +434,77 @@ export function PreviewWorkbench({
     <>
       <aside className="workbench" aria-label="素材预览">
         <div className="workbench-stage-wrap">
-          <div className="workbench-stage">
-            {stageControls}
-            {renderFrame()}
+          <div
+            className={cn("workbench-stage", showingFullscreen && "fullscreen-overlay")}
+            role={showingFullscreen ? "dialog" : undefined}
+            aria-modal={showingFullscreen || undefined}
+            aria-label={showingFullscreen ? `${displayName} 全屏` : undefined}
+          >
+            <div className={showingFullscreen ? "fullscreen-bar" : "workbench-stage-bar"}>
+              {showingFullscreen && <span className="fullscreen-title">{displayName}</span>}
+              {stageControls}
+            </div>
+            <div className={showingFullscreen ? "fullscreen-stage" : "workbench-frame-wrap"}>
+              {renderFrame()}
+            </div>
           </div>
         </div>
 
         <div className="workbench-body">
+          {variants.length > 0 && (
+            <section className="workbench-variants" aria-label="集合样式">
+              <div className="workbench-variant-heading">
+                <strong>集合样式</strong>
+                <span>{variants.length} 款</span>
+              </div>
+              <div className="workbench-variant-options" role="group" aria-label="选择样式">
+                {variants.map((variant) => (
+                  <button
+                    type="button"
+                    className="workbench-variant-option"
+                    key={variant.id}
+                    aria-pressed={variant.id === variantId}
+                    onClick={() => onSelectVariant(variant)}
+                  >
+                    {variant.label}
+                  </button>
+                ))}
+              </div>
+              {selectedVariant && (
+                <div className="workbench-variant-copy">
+                  {selectedVariant.description && <p>{selectedVariant.description}</p>}
+                  {currentSnippet && "error" in currentSnippet ? (
+                    <button type="button" className="studio-btn-ghost" onClick={() => {
+                      setSnippet(null);
+                      setSnippetAttempt((value) => value + 1);
+                    }}>
+                      {currentSnippet.error} · 重试
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="studio-btn-outline"
+                      disabled={!currentSnippet}
+                      onClick={() => {
+                        if (currentSnippet && snippetIdentity) {
+                          handleCopy(snippetIdentity, currentSnippet.text);
+                        }
+                      }}
+                    >
+                      <Copy size={13} aria-hidden="true" />
+                      {currentSnippet && copiedKey === snippetIdentity ? "已复制" : "复制此样式"}
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+          {detailsError && (
+            <button type="button" className="studio-btn-ghost" onClick={onRetryDetails}>
+              {detailsError} · 重试
+            </button>
+          )}
+          {copyError && <p className="workbench-copy-error" role="status">无法写入剪贴板</p>}
           <div className="workbench-head">
             <div className="workbench-title-row">
               {editingTitle ? (
@@ -670,36 +819,6 @@ export function PreviewWorkbench({
         </div>
       </aside>
 
-      <AnimatePresence>
-        {fullscreen && previewMatchesItem && preview?.kind === "ready" && (
-          <motion.div
-            className="fullscreen-overlay"
-            role="dialog"
-            aria-modal="true"
-            aria-label={`${displayName} 全屏`}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
-          >
-            <div className="fullscreen-bar">
-              <span className="fullscreen-title">{displayName}</span>
-              {stageControls}
-            </div>
-            <div className="fullscreen-stage">
-              <div className={cn("stage-iframe-shell", `viewport-${viewport}`)}>
-                <iframe
-                  key={`fs-${preview.ticket.session}-${replayKey}`}
-                  title={displayName}
-                  src={preview.ticket.url}
-                  sandbox="allow-scripts"
-                  referrerPolicy="no-referrer"
-                />
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </>
   );
 }

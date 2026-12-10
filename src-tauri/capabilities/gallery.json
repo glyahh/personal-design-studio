@@ -4,8 +4,11 @@
   "description": "Read the catalog and control the selected memory preview in the local gallery window",
   "windows": ["main"],
   "permissions": [
+    "allow-read-catalog",
     "allow-load-catalog",
     "allow-open-preview",
+    "allow-read-asset-details",
+    "allow-read-variant-snippet",
     "allow-close-preview",
     "allow-load-cover",
     "allow-load-studio-config",

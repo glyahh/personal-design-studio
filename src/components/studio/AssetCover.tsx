@@ -10,6 +10,7 @@ interface AssetCoverProps {
   displayName: string;
   index: number;
   large?: boolean;
+  canLoad: boolean;
 }
 
 export function AssetCover({
@@ -17,31 +18,27 @@ export function AssetCover({
   displayName,
   index,
   large = false,
+  canLoad,
 }: AssetCoverProps) {
-  const cacheKey = item.version
-    ? `${item.version.path}@${item.version.commitSha}`
-    : null;
-  const [coverUrl, setCoverUrl] = useState<string | null>(null);
+  const versionKey = canLoad ? item.versionKey : null;
+  const [cover, setCover] = useState<{ versionKey: string; url: string } | null>(null);
 
   useEffect(() => {
-    if (!cacheKey) {
-      setCoverUrl(null);
-      return;
-    }
+    if (!versionKey) return;
     let active = true;
-    void loadCover(item.id, cacheKey).then((url) => {
-      if (active) setCoverUrl(url);
+    void loadCover(item.id, versionKey).then((url) => {
+      if (active && url) setCover({ versionKey, url });
     });
     return () => {
       active = false;
     };
-  }, [item.id, cacheKey]);
+  }, [item.id, versionKey]);
 
-  if (coverUrl) {
+  if (cover && cover.versionKey === versionKey) {
     return (
       <div className={cn("asset-real-cover", large && "is-large")}>
         <motion.img
-          src={coverUrl}
+          src={cover.url}
           alt={displayName}
           draggable={false}
           initial={{ opacity: 0, scale: 1.02 }}

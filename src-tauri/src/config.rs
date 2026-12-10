@@ -85,8 +85,31 @@ fn read_first_existing(paths: &[PathBuf]) -> Option<StudioConfig> {
 }
 
 fn read_file(path: &Path) -> Option<StudioConfig> {
-    let raw = fs::read_to_string(path).ok()?;
-    serde_json::from_str::<StudioConfig>(&raw).ok()
+    parse_config(&fs::read(path).ok()?)
+}
+
+fn parse_config(raw: &[u8]) -> Option<StudioConfig> {
+    if let Some((little_endian, bytes)) = raw
+        .strip_prefix(&[0xff, 0xfe])
+        .map(|bytes| (true, bytes))
+        .or_else(|| raw.strip_prefix(&[0xfe, 0xff]).map(|bytes| (false, bytes)))
+    {
+        if bytes.len() % 2 != 0 {
+            return None;
+        }
+        let decode_pair = if little_endian {
+            u16::from_le_bytes
+        } else {
+            u16::from_be_bytes
+        };
+        let units: Vec<_> = bytes
+            .chunks_exact(2)
+            .map(|pair| decode_pair([pair[0], pair[1]]))
+            .collect();
+        return serde_json::from_str(&String::from_utf16(&units).ok()?).ok();
+    }
+
+    serde_json::from_slice(raw.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(raw)).ok()
 }
 
 pub fn checked_notion_id(raw: &str) -> Option<String> {
@@ -132,6 +155,21 @@ fn valid_repo_segment(segment: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_bom_prefixed_config_written_by_windows_editors() {
+        let json = r#"{"assetsRepository":"example-org/design-assets"}"#;
+        let utf8 = [b"\xef\xbb\xbf", json.as_bytes()].concat();
+        let mut utf16 = vec![0xff, 0xfe];
+        utf16.extend(json.encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(
+            parse_config(&utf8).unwrap().assets_repository().as_deref(),
+            Some("example-org/design-assets")
+        );
+        assert_eq!(parse_config(&utf8), parse_config(&utf16));
+        utf16.push(0);
+        assert!(parse_config(&utf16).is_none());
+    }
 
     #[test]
     fn validates_notion_data_source_ids() {
