@@ -227,6 +227,58 @@ fn reuses_the_verified_bundle_and_revokes_tickets_on_switch_or_access_loss() {
 }
 
 #[test]
+fn coalesces_manifest_reads_and_retries_failures() {
+    tauri::async_runtime::block_on(async {
+        let server = PreviewServer::default();
+        let first = grant(REPOSITORY);
+        let second = grant(REPOSITORY);
+        assert!(matches!(
+            server
+                .load_manifest(&first, || async { Err(PreviewError::ConnectionFailed) })
+                .await,
+            Err(PreviewError::ConnectionFailed)
+        ));
+
+        let reads = std::cell::Cell::new(0);
+        let load = || async {
+            reads.set(reads.get() + 1);
+            tokio::task::yield_now().await;
+            let body = json!({
+                "version": 1,
+                "entry": "preview/index.html",
+                "files": [{
+                    "path": "preview/index.html",
+                    "bytes": 1,
+                    "sha256": "0".repeat(64),
+                }],
+            });
+            Ok(preview_manifest::decode(body.to_string().as_bytes()).unwrap())
+        };
+        let (left, right) = futures_util::future::join(
+            server.load_manifest(&first, load),
+            server.load_manifest(&second, load),
+        )
+        .await;
+        assert!(Arc::ptr_eq(&left.unwrap(), &right.unwrap()));
+        assert_eq!(reads.get(), 1);
+
+        let next = AuthorizedAsset::for_test(
+            REPOSITORY,
+            AssetVersion::checked("assets/example", &"a".repeat(40)).unwrap(),
+        );
+        server.load_manifest(&next, load).await.unwrap();
+        assert_eq!(reads.get(), 2);
+
+        first.revoke_for_test();
+        assert!(matches!(
+            server.load_manifest(&first, load).await,
+            Err(PreviewError::AccessDenied)
+        ));
+        assert_eq!(reads.get(), 2);
+    });
+}
+
+#[test]
 fn checks_the_declared_byte_count_and_hash() {
     let bytes = b"<p>Frosted</p>";
     let mut file = PreviewFile {

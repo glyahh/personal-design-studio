@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    future::Future,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, RwLock,
@@ -39,7 +40,7 @@ pub use preview_manifest::VariantSummary;
 const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 const MAX_METADATA_BYTES: usize = 3 * 1024 * 1024;
 const MAX_COVER_BYTES: usize = 2 * 1024 * 1024;
-const MAX_CACHED_COVERS: usize = 64;
+const MAX_CACHED_VERSIONS: usize = 64;
 const MAX_WARMED_BYTES: usize = 4 * 1024 * 1024;
 const CONCURRENT_RESOURCE_READS: usize = 12;
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -79,6 +80,7 @@ pub struct PreviewServer {
     opening: Mutex<()>,
     active: ActivePreview,
     warmed: RwLock<Option<WarmedPreview>>,
+    manifests: RwLock<HashMap<String, ManifestCacheEntry>>,
     covers: RwLock<HashMap<String, String>>,
 }
 
@@ -104,6 +106,11 @@ impl Preview {
 struct PreviewBundle {
     manifest: Arc<PreviewManifest>,
     resources: HashMap<String, Resource>,
+}
+
+struct ManifestCacheEntry {
+    grant: AuthorizedAsset,
+    manifest: Arc<OnceCell<Arc<PreviewManifest>>>,
 }
 
 struct WarmedPreview {
@@ -172,7 +179,10 @@ impl<'a> AssetSource<'a> {
         Ok(bytes)
     }
 
-    async fn bundle(&self, manifest: PreviewManifest) -> Result<Arc<PreviewBundle>, PreviewError> {
+    async fn bundle(
+        &self,
+        manifest: Arc<PreviewManifest>,
+    ) -> Result<Arc<PreviewBundle>, PreviewError> {
         let resources = stream::iter(manifest.files.clone())
             .map(|file| async move {
                 let mime = resource_mime(&file.path).ok_or(PreviewError::InvalidAsset)?;
@@ -183,7 +193,7 @@ impl<'a> AssetSource<'a> {
             .try_collect()
             .await?;
         Ok(Arc::new(PreviewBundle {
-            manifest: Arc::new(manifest),
+            manifest,
             resources,
         }))
     }
@@ -252,7 +262,7 @@ impl PreviewServer {
             let status = match preparation {
                 Preparation::Load(sender) => {
                     let source = AssetSource::new(&grant).await?;
-                    let manifest = source.manifest().await?;
+                    let manifest = self.load_manifest(&grant, || source.manifest()).await?;
                     if manifest.files.iter().map(|file| file.bytes).sum::<usize>()
                         > MAX_WARMED_BYTES
                     {
@@ -356,7 +366,7 @@ impl PreviewServer {
             None if warmed_only => return Err(PreviewError::BundleUnavailable),
             None => {
                 let source = AssetSource::new(&grant).await?;
-                let manifest = source.manifest().await?;
+                let manifest = self.load_manifest(&grant, || source.manifest()).await?;
                 preview_entry(&manifest, variant_id)?;
                 source.bundle(manifest).await?
             }
@@ -382,11 +392,11 @@ impl PreviewServer {
         &self,
         grant: AuthorizedAsset,
     ) -> Result<Vec<VariantSummary>, PreviewError> {
-        let manifest = match self.cached_manifest(&grant)? {
-            Some(manifest) => manifest,
-            None => Arc::new(AssetSource::new(&grant).await?.manifest().await?),
-        };
-        ensure_authorized(&grant)?;
+        let manifest = self
+            .load_manifest(&grant, || async {
+                AssetSource::new(&grant).await?.manifest().await
+            })
+            .await?;
         Ok(manifest
             .variants
             .iter()
@@ -400,10 +410,7 @@ impl PreviewServer {
         variant_id: &str,
     ) -> Result<String, PreviewError> {
         let source = AssetSource::new(&grant).await?;
-        let manifest = match self.cached_manifest(&grant)? {
-            Some(manifest) => manifest,
-            None => Arc::new(source.manifest().await?),
-        };
+        let manifest = self.load_manifest(&grant, || source.manifest()).await?;
         let variant = manifest
             .variant(variant_id)
             .ok_or(PreviewError::InvalidAsset)?;
@@ -411,6 +418,56 @@ impl PreviewServer {
         let text = String::from_utf8(bytes.to_vec()).map_err(|_| PreviewError::InvalidAsset)?;
         ensure_authorized(&grant)?;
         Ok(text)
+    }
+
+    async fn load_manifest<F>(
+        &self,
+        grant: &AuthorizedAsset,
+        load: impl FnOnce() -> F,
+    ) -> Result<Arc<PreviewManifest>, PreviewError>
+    where
+        F: Future<Output = Result<PreviewManifest, PreviewError>>,
+    {
+        if let Some(manifest) = self.cached_manifest(grant)? {
+            ensure_authorized(grant)?;
+            return Ok(manifest);
+        }
+        let key = version_cache_key(grant);
+        let manifest = {
+            let mut cache = self
+                .manifests
+                .write()
+                .map_err(|_| PreviewError::ServerUnavailable)?;
+            if let Some(entry) = cache.get(&key).filter(|entry| entry.grant.is_valid()) {
+                entry.manifest.clone()
+            } else {
+                cache.remove(&key);
+                if cache.len() >= MAX_CACHED_VERSIONS {
+                    cache.retain(|_, entry| Arc::strong_count(&entry.manifest) > 1);
+                }
+                let manifest = Arc::new(OnceCell::new());
+                if cache.len() < MAX_CACHED_VERSIONS {
+                    cache.insert(
+                        key,
+                        ManifestCacheEntry {
+                            grant: grant.clone(),
+                            manifest: manifest.clone(),
+                        },
+                    );
+                }
+                manifest
+            }
+        };
+        let manifest = manifest
+            .get_or_try_init(|| async {
+                ensure_authorized(grant)?;
+                let manifest = load().await?;
+                ensure_authorized(grant)?;
+                Ok(Arc::new(manifest))
+            })
+            .await?;
+        ensure_authorized(grant)?;
+        Ok(manifest.clone())
     }
 
     fn cached_manifest(
@@ -440,10 +497,7 @@ impl PreviewServer {
 
     pub async fn load_cover(&self, grant: AuthorizedAsset) -> Result<String, PreviewError> {
         ensure_authorized(&grant)?;
-        let key = format!(
-            "{}/{}@{}",
-            grant.repository, grant.version.path, grant.version.commit_sha
-        );
+        let key = version_cache_key(&grant);
         if let Ok(cache) = self.covers.read() {
             if let Some(cached) = cache.get(&key) {
                 ensure_authorized(&grant)?;
@@ -451,17 +505,14 @@ impl PreviewServer {
             }
         }
         let source = AssetSource::new(&grant).await?;
-        let manifest = match self.cached_manifest(&grant)? {
-            Some(manifest) => manifest,
-            None => Arc::new(source.manifest().await?),
-        };
+        let manifest = self.load_manifest(&grant, || source.manifest()).await?;
         let cover_path = manifest.cover.as_deref().unwrap_or("cover.webp");
         let mime = cover_mime(cover_path).ok_or(PreviewError::InvalidAsset)?;
         let image_bytes = source.read(cover_path, MAX_COVER_BYTES).await?;
         let data_url = format!("data:{mime};base64,{}", BASE64.encode(&image_bytes));
         ensure_authorized(&grant)?;
         if let Ok(mut cache) = self.covers.write() {
-            if cache.len() >= MAX_CACHED_COVERS {
+            if cache.len() >= MAX_CACHED_VERSIONS {
                 cache.clear();
             }
             cache.insert(key, data_url.clone());
@@ -497,6 +548,13 @@ impl PreviewServer {
         });
         Ok(port)
     }
+}
+
+fn version_cache_key(grant: &AuthorizedAsset) -> String {
+    format!(
+        "{}/{}@{}",
+        grant.repository, grant.version.path, grant.version.commit_sha
+    )
 }
 
 fn same_version(current: &AuthorizedAsset, next: &AuthorizedAsset) -> bool {
