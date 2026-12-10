@@ -28,20 +28,22 @@ impl PreviewServer {
                 "#);
                 *self.active.write().unwrap() = Some(Preview {
                     grant: crate::catalog::contract_fixture_grant(),
-                    manifest: Arc::new(PreviewManifest {
-                        version: 1,
-                        entry: "preview/index.html".to_owned(),
-                        cover: None,
-                        files: Vec::new(),
-                        variants: Vec::new(),
-                    }),
                     session,
                     policy: preview_policy(&origin),
-                    resources: HashMap::from([
-                        ("preview/index.html".into(), Resource {mime: "text/html; charset=utf-8", bytes: Bytes::from_static(b"<!doctype html><link rel='stylesheet' href='probe.css'><p>Approved fixture</p><script defer src='probe.js'></script>")}),
-                        ("preview/probe.css".into(), Resource {mime: "text/css; charset=utf-8", bytes: Bytes::from_static(b"p { color: rgb(15, 65, 115); }")}),
-                        ("preview/probe.js".into(), Resource {mime: "text/javascript; charset=utf-8", bytes: Bytes::from(script)}),
-                    ]),
+                    bundle: Arc::new(PreviewBundle {
+                        manifest: Arc::new(PreviewManifest {
+                            version: 1,
+                            entry: "preview/index.html".to_owned(),
+                            cover: None,
+                            files: Vec::new(),
+                            variants: Vec::new(),
+                        }),
+                        resources: HashMap::from([
+                            ("preview/index.html".into(), Resource {mime: "text/html; charset=utf-8", bytes: Bytes::from_static(b"<!doctype html><link rel='stylesheet' href='probe.css'><p>Approved fixture</p><script defer src='probe.js'></script>")}),
+                            ("preview/probe.css".into(), Resource {mime: "text/css; charset=utf-8", bytes: Bytes::from_static(b"p { color: rgb(15, 65, 115); }")}),
+                            ("preview/probe.js".into(), Resource {mime: "text/javascript; charset=utf-8", bytes: Bytes::from(script)}),
+                        ]),
+                    }),
                 });
                 return Ok(format!("{origin}preview/index.html"));
             }

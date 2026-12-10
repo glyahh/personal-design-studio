@@ -19,7 +19,9 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -46,11 +48,13 @@ import { useCatalog, type CatalogItem } from "./catalog";
 import {
   assetErrorMessage,
   loadCustomNames,
+  preparePreview,
   readAssetDetails,
   saveCustomName,
   usePreviewPlayback,
   type AssetRef,
   type AssetVariant,
+  type PreviewIntent,
   type PreviewState,
 } from "./preview";
 
@@ -69,6 +73,10 @@ type Category = (typeof categories)[number];
 type ViewMode = "grid" | "split" | "list";
 type SortMode = "recent" | "name" | "rating";
 type TierFilter = "all" | "official" | "candidate";
+
+const HOVER_PREPARE_MS = 200;
+const HOVER_PLAY_MS = 1100;
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
 const SPRING_BOUNCY = {
   type: "spring" as const,
@@ -115,6 +123,12 @@ type AssetDetails = {
   result: { variants: AssetVariant[] } | { error: string };
 };
 
+type HoverPreview = {
+  intent: PreviewIntent;
+  prepareTimer: number;
+  playTimer: number;
+};
+
 function CardPreview({ preview, title }: { preview: PreviewState; title: string }) {
   if (preview.kind === "ready") {
     return (
@@ -122,6 +136,7 @@ function CardPreview({ preview, title }: { preview: PreviewState; title: string 
         className="asset-card-preview-frame"
         title={`${title} 卡片预览`}
         url={preview.ticket.url}
+        interactive={preview.intent.slot !== "hover"}
       />
     );
   }
@@ -147,6 +162,7 @@ export function Gallery() {
   const [renamingCardId, setRenamingCardId] = useState<string | null>(null);
   const [cardDraftName, setCardDraftName] = useState("");
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const hovered = useRef<HoverPreview | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [activeTag, setActiveTag] = useState<string | null>(null);
@@ -364,26 +380,86 @@ export function Gallery() {
     ? variants.find((variant) => variant.id === variantChoice.id)
     : undefined;
 
-  const visiblePreview = preview && !homeMode && selectedItem && assetsAuthorized &&
+  const visiblePreview = preview && preview.intent.slot !== "hover" &&
+    !homeMode && selectedItem && assetsAuthorized &&
     matchesAsset(selectedItem, preview.intent.asset) &&
     (preview.intent.slot === "card" ? viewMode !== "list" : !inspectorCollapsed)
     ? preview : null;
   const cardPreview = visiblePreview?.intent.slot === "card" ? visiblePreview : null;
   const workbenchPreview = visiblePreview?.intent.slot === "workbench" ? visiblePreview : null;
+  const hoverPreview = preview?.intent.slot === "hover" && preview.kind === "ready" &&
+    !homeMode && assetsAuthorized && viewMode !== "list" ? preview : null;
+
+  const cancelHover = useCallback(() => {
+    const current = hovered.current;
+    if (!current) return;
+    hovered.current = null;
+    window.clearTimeout(current.prepareTimer);
+    window.clearTimeout(current.playTimer);
+    stopIfCurrent(current.intent);
+  }, [stopIfCurrent]);
+
+  useLayoutEffect(() => {
+    cancelHover();
+  }, [assetsAuthorized, cancelHover, category, contextMenu, filteredItems, homeMode, renamingCardId, viewMode]);
 
   useEffect(() => {
-    if (preview && !visiblePreview) stopIfCurrent(preview.intent);
+    const preference = window.matchMedia(REDUCED_MOTION_QUERY);
+    preference.addEventListener("change", cancelHover);
+    window.addEventListener("blur", cancelHover);
+    return () => {
+      preference.removeEventListener("change", cancelHover);
+      window.removeEventListener("blur", cancelHover);
+      cancelHover();
+    };
+  }, [cancelHover]);
+
+  useEffect(() => {
+    if (preview && preview.intent.slot !== "hover" && !visiblePreview) stopIfCurrent(preview.intent);
   }, [preview, visiblePreview, stopIfCurrent]);
 
   useEffect(() => {
+    const playing = cardPreview ?? hoverPreview;
     const card = cardMediaRef.current?.closest("article");
-    if (!cardPreview || !card) return;
+    if (!playing || !card) return;
     const observer = new IntersectionObserver(([entry]) => {
-      if (entry && !entry.isIntersecting) stopIfCurrent(cardPreview.intent);
+      if (!entry || entry.isIntersecting) return;
+      if (playing.intent.slot === "hover" && hovered.current?.intent === playing.intent) {
+        cancelHover();
+      } else {
+        stopIfCurrent(playing.intent);
+      }
     }, { root: card.closest(".gallery-scroll") });
     observer.observe(card);
     return () => observer.disconnect();
-  }, [cardPreview, stopIfCurrent]);
+  }, [cancelHover, cardPreview, hoverPreview, stopIfCurrent]);
+
+  const startCardHover = (event: ReactPointerEvent<HTMLLIElement>, item: CatalogItem) => {
+    if (
+      event.pointerType !== "mouse" || event.buttons !== 0 || !assetsAuthorized ||
+      viewMode === "list" || contextMenu || renamingCardId || visiblePreview ||
+      !item.versionKey || !canPreviewItem(item) ||
+      window.matchMedia(REDUCED_MOTION_QUERY).matches
+    ) return;
+
+    cancelHover();
+    const asset = { id: item.id, versionKey: item.versionKey };
+    const variantId = item.id === selectedId ? selectedVariant?.id ?? null : null;
+    const intent: PreviewIntent = { asset, slot: "hover", variantId };
+    let preparation: ReturnType<typeof preparePreview> | undefined;
+    hovered.current = {
+      intent,
+      prepareTimer: window.setTimeout(() => {
+        preparation = preparePreview(asset);
+      }, HOVER_PREPARE_MS),
+      playTimer: window.setTimeout(async () => {
+        let status = await preparation;
+        if (hovered.current?.intent !== intent) return;
+        if (status === "busy") status = await preparePreview(asset);
+        if (status === "ready" && hovered.current?.intent === intent) play(intent);
+      }, HOVER_PLAY_MS),
+    };
+  };
 
   const showPreview = (
     item: CatalogItem,
@@ -394,6 +470,7 @@ export function Gallery() {
     setSelectedId(item.id);
     if (slot === "workbench" && inspectorCollapsed) setInspectorCollapsed(false);
     play({ asset: { id: item.id, versionKey: item.versionKey }, slot, variantId });
+    cancelHover();
   };
 
   const selectVariant = (variant: AssetVariant) => {
@@ -402,7 +479,7 @@ export function Gallery() {
       asset: { id: selectedItem.id, versionKey: selectedItem.versionKey },
       id: variant.id,
     });
-    showPreview(selectedItem, visiblePreview?.intent.slot ?? "workbench", variant.id);
+    showPreview(selectedItem, cardPreview ? "card" : "workbench", variant.id);
   };
 
   const cloudLabel =
@@ -438,7 +515,8 @@ export function Gallery() {
   };
 
   const handleSelectCard = (item: CatalogItem) => {
-    if (selectedId !== item.id && preview) {
+    cancelHover();
+    if (selectedId !== item.id && visiblePreview) {
       closePreview();
     }
     setSelectedId(item.id);
@@ -863,33 +941,48 @@ export function Gallery() {
                       const selected = item.id === selectedId;
                       const displayName = getDisplayName(item);
                       const isRenaming = renamingCardId === item.id;
-                      const playing = selected ? cardPreview : null;
+                      const playing = selected && cardPreview
+                        ? cardPreview
+                        : hoverPreview && matchesAsset(item, hoverPreview.intent.asset) ? hoverPreview : null;
+                      const manualPlaying = playing?.intent.slot === "card" ? playing : null;
+                      const isHoverPlaying = playing?.intent.slot === "hover";
                       const subtitle = (
                         category.id === "all" || category.id === "favorites"
                           ? [item.kind, ...item.technology.slice(0, 2)]
                           : item.technology.slice(0, 3)
                       ).join(" · ");
                       return (
-                        <li key={item.id}>
+                        <li
+                          key={item.id}
+                          onPointerEnter={(event) => startCardHover(event, item)}
+                          onPointerLeave={() => {
+                            if (hovered.current && matchesAsset(item, hovered.current.intent.asset)) cancelHover();
+                          }}
+                        >
                           <motion.article
                             className={cn(
                               "asset-card",
                               selected && "is-selected",
                               viewMode === "list" && "is-list",
                             )}
-                            whileHover={{ y: viewMode === "list" || playing ? 0 : -2 }}
+                            whileHover={{ y: viewMode === "list" || manualPlaying ? 0 : -2 }}
                             whileTap={playing ? undefined : { scale: 0.985 }}
                             transition={SPRING_BOUNCY}
-                            onClick={() => handleSelectCard(item)}
+                            onClick={() => {
+                              if (isHoverPlaying) {
+                                showPreview(item, "card");
+                                setInspectorCollapsed(false);
+                              } else {
+                                handleSelectCard(item);
+                              }
+                            }}
                             onContextMenu={(event) =>
                               handleCardContextMenu(event, item)
                             }
                           >
                             {viewMode !== "list" && (
                               <div className="asset-card-media" ref={playing ? cardMediaRef : undefined}>
-                                {playing ? (
-                                  <CardPreview preview={playing} title={displayName} />
-                                ) : (
+                                {(!playing || isHoverPlaying) && (
                                   <AssetCover
                                     item={item}
                                     displayName={displayName}
@@ -897,6 +990,7 @@ export function Gallery() {
                                     canLoad={assetsAuthorized}
                                   />
                                 )}
+                                {playing && <CardPreview preview={playing} title={displayName} />}
                               </div>
                             )}
 
@@ -965,14 +1059,14 @@ export function Gallery() {
                                       className="asset-card-try"
                                       onClick={(event) => {
                                         event.stopPropagation();
-                                        if (playing && playing.kind !== "failed") closePreview();
+                                        if (manualPlaying && manualPlaying.kind !== "failed") closePreview();
                                         else showPreview(item, "card");
                                       }}
                                     >
-                                      {playing && playing.kind !== "failed" ? (
+                                      {manualPlaying && manualPlaying.kind !== "failed" ? (
                                         <><Square size={11} aria-hidden="true" />停止</>
                                       ) : (
-                                        <><Play size={11} aria-hidden="true" />{playing ? "重试预览" : "试用"}</>
+                                        <><Play size={11} aria-hidden="true" />{manualPlaying ? "重试预览" : "试用"}</>
                                       )}
                                     </button>
                                   )}

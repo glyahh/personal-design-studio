@@ -45,21 +45,23 @@ async fn stage_preview(server: &PreviewServer) -> String {
     .unwrap();
     *server.active.write().unwrap() = Some(Preview {
         grant: grant(REPOSITORY),
-        manifest: Arc::new(preview_manifest::decode(&manifest).unwrap()),
         session: "selected".into(),
         policy: preview_policy(&format!("{origin}/selected/")),
-        resources: pages
-            .into_iter()
-            .map(|(path, content)| {
-                (
-                    path.into(),
-                    Resource {
-                        mime: "text/html; charset=utf-8",
-                        bytes: Bytes::from_static(content),
-                    },
-                )
-            })
-            .collect(),
+        bundle: Arc::new(PreviewBundle {
+            manifest: Arc::new(preview_manifest::decode(&manifest).unwrap()),
+            resources: pages
+                .into_iter()
+                .map(|(path, content)| {
+                    (
+                        path.into(),
+                        Resource {
+                            mime: "text/html; charset=utf-8",
+                            bytes: Bytes::from_static(content),
+                        },
+                    )
+                })
+                .collect(),
+        }),
     });
     origin
 }
@@ -112,6 +114,57 @@ fn serves_only_the_active_manifest_paths_without_browser_caching() {
 }
 
 #[test]
+fn hover_open_requires_a_ready_bundle_for_the_authorized_version() {
+    tauri::async_runtime::block_on(async {
+        let server = PreviewServer::default();
+        let origin = stage_preview(&server).await;
+        server.mark_guard_ready();
+        let selected = server.active.write().unwrap().take().unwrap();
+        let old_url = Url::parse(&format!("{origin}/selected/preview/index.html")).unwrap();
+        let (sender, bundle) = watch::channel(None);
+        *server.warmed.write().unwrap() = Some(WarmedPreview {
+            grant: selected.grant.clone(),
+            bundle,
+        });
+
+        assert!(matches!(
+            server.open(grant(REPOSITORY), None, true).await,
+            Err(PreviewError::BundleUnavailable)
+        ));
+        assert!(matches!(
+            server.prepare(grant("another/design-assets")).await,
+            Ok(PrepareStatus::Busy)
+        ));
+        sender.send_replace(Some(selected.bundle));
+        drop(sender);
+
+        assert!(!server.permits_url(&old_url));
+        assert!(server.active.read().unwrap().is_none());
+        assert!(matches!(
+            server
+                .open(grant("another/design-assets"), None, true)
+                .await,
+            Err(PreviewError::BundleUnavailable)
+        ));
+
+        let ticket = server.open(grant(REPOSITORY), None, true).await.unwrap();
+        let url = Url::parse(&ticket.url).unwrap();
+        assert!(server.permits_url(&url));
+        server.close(&ticket.session);
+        assert!(!server.permits_url(&url));
+
+        let next = server.open(grant(REPOSITORY), None, true).await.unwrap();
+        assert_ne!(ticket.session, next.session);
+        selected.grant.revoke_for_test();
+        server.close(&next.session);
+        assert!(matches!(
+            server.open(grant(REPOSITORY), None, true).await,
+            Err(PreviewError::BundleUnavailable)
+        ));
+    });
+}
+
+#[test]
 fn reuses_the_verified_bundle_and_revokes_tickets_on_switch_or_access_loss() {
     tauri::async_runtime::block_on(async {
         let server = PreviewServer::default();
@@ -131,14 +184,14 @@ fn reuses_the_verified_bundle_and_revokes_tickets_on_switch_or_access_loss() {
             .unwrap()
             .is_none());
         assert!(matches!(
-            server.open(grant(REPOSITORY), Some("missing")).await,
+            server.open(grant(REPOSITORY), Some("missing"), false).await,
             Err(PreviewError::InvalidAsset)
         ));
         assert!(server
             .permits_url(&Url::parse(&format!("{origin}/selected/preview/index.html")).unwrap()));
 
         let ticket = server
-            .open(grant(REPOSITORY), Some("frosted"))
+            .open(grant(REPOSITORY), Some("frosted"), false)
             .await
             .unwrap();
         assert_ne!(ticket.session, "selected");

@@ -57,9 +57,24 @@ async fn open_preview(
     id: String,
     version_key: String,
     variant_id: Option<String>,
+    warmed_only: Option<bool>,
 ) -> Result<asset_preview::PreviewTicket, asset_preview::PreviewError> {
     let grant = preview_grant(&window, &studio, &id, &version_key)?;
-    studio.previews.open(grant, variant_id.as_deref()).await
+    studio
+        .previews
+        .open(grant, variant_id.as_deref(), warmed_only.unwrap_or(false))
+        .await
+}
+
+#[tauri::command]
+async fn prepare_preview(
+    window: WebviewWindow,
+    studio: State<'_, Studio>,
+    id: String,
+    version_key: String,
+) -> Result<asset_preview::PrepareStatus, asset_preview::PreviewError> {
+    let grant = preview_grant(&window, &studio, &id, &version_key)?;
+    studio.previews.prepare(grant).await
 }
 
 fn preview_grant(
@@ -216,6 +231,7 @@ fn main() -> tauri::Result<()> {
             read_catalog,
             load_catalog,
             open_preview,
+            prepare_preview,
             read_asset_details,
             read_variant_snippet,
             close_preview,

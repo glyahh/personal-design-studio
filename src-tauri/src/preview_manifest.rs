@@ -16,7 +16,7 @@ pub struct PreviewManifest {
     pub variants: Vec<PreviewVariant>,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct PreviewFile {
     pub path: String,
     pub bytes: usize,

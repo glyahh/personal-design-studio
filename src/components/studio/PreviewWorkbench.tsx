@@ -126,7 +126,8 @@ export function PreviewFrame({
   url,
   title,
   className,
-}: { url: string; title: string; className?: string }) {
+  interactive = true,
+}: { url: string; title: string; className?: string; interactive?: boolean }) {
   return (
     <iframe
       className={className}
@@ -134,6 +135,8 @@ export function PreviewFrame({
       src={url}
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
+      aria-hidden={interactive ? undefined : true}
+      tabIndex={interactive ? undefined : -1}
     />
   );
 }

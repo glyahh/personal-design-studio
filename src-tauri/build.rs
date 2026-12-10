@@ -3,6 +3,7 @@ fn main() {
         "read_catalog",
         "load_catalog",
         "open_preview",
+        "prepare_preview",
         "read_asset_details",
         "read_variant_snippet",
         "close_preview",

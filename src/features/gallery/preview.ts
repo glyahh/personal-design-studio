@@ -17,10 +17,10 @@ export interface AssetVariant {
   description: string;
 }
 
-interface PreviewIntent {
+export interface PreviewIntent {
   asset: AssetRef;
   variantId: string | null;
-  slot: "card" | "workbench";
+  slot: "card" | "workbench" | "hover";
 }
 
 type OpenResult =
@@ -49,9 +49,13 @@ export function assetErrorMessage(error: unknown) {
   return messages.get(error) ?? "无法加载素材";
 }
 
-async function loadPreview({ asset, variantId }: PreviewIntent): Promise<OpenResult> {
+async function loadPreview({ asset, slot, variantId }: PreviewIntent): Promise<OpenResult> {
   try {
-    const ticket = await invoke<PreviewTicket>("open_preview", { ...asset, variantId });
+    const ticket = await invoke<PreviewTicket>("open_preview", {
+      ...asset,
+      variantId,
+      warmedOnly: slot === "hover",
+    });
     return { kind: "ready", ticket };
   } catch (error: unknown) {
     return { kind: "failed", message: assetErrorMessage(error) };
@@ -106,6 +110,7 @@ export function usePreviewPlayback() {
   }, []);
 
   const play = useCallback((intent: PreviewIntent) => {
+    if (intent.slot === "hover" && wanted.current && wanted.current.slot !== "hover") return;
     wanted.current = intent;
     const current = active.current;
     setPreview(
@@ -131,6 +136,11 @@ export function usePreviewPlayback() {
   }, [reconcile]);
 
   return { preview, play, stop, stopIfCurrent };
+}
+
+export function preparePreview(asset: AssetRef) {
+  return invoke<"ready" | "busy" | "unavailable">("prepare_preview", { ...asset })
+    .catch(() => "unavailable" as const);
 }
 
 export function readAssetDetails(asset: AssetRef) {

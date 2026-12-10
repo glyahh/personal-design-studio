@@ -13,6 +13,7 @@ tauri-build = { version = "=2.5.3", features = [] }
 axum = { version = "=0.8.8", default-features = false, features = ["http1", "tokio"] }
 base64 = "=0.22.1"
 chrono = { version = "=0.4.45", features = ["serde"] }
+futures-util = { version = "=0.3.34", default-features = false, features = ["std"] }
 httpdate = "=1.0.3"
 keyring = { version = "=3.6.3", default-features = false, features = ["windows-native"] }
 reqwest = { version = "=0.12.28", default-features = false, features = ["json", "rustls-tls-native-roots"] }

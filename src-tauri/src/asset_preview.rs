@@ -17,12 +17,13 @@ use axum::{
     Router,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use futures_util::{stream, StreamExt, TryStreamExt};
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::{
     net::TcpListener,
-    sync::{Mutex, OnceCell},
+    sync::{watch, Mutex, OnceCell},
     time::{timeout_at, Instant},
 };
 use uuid::Uuid;
@@ -39,6 +40,8 @@ const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 const MAX_METADATA_BYTES: usize = 3 * 1024 * 1024;
 const MAX_COVER_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CACHED_COVERS: usize = 64;
+const MAX_WARMED_BYTES: usize = 4 * 1024 * 1024;
+const CONCURRENT_RESOURCE_READS: usize = 12;
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Serialize)]
@@ -51,6 +54,15 @@ pub enum PreviewError {
     ConnectionFailed,
     InvalidAsset,
     ServerUnavailable,
+    BundleUnavailable,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PrepareStatus {
+    Ready,
+    Busy,
+    Unavailable,
 }
 
 #[derive(Serialize)]
@@ -66,6 +78,7 @@ pub struct PreviewServer {
     guard_ready: AtomicBool,
     opening: Mutex<()>,
     active: ActivePreview,
+    warmed: RwLock<Option<WarmedPreview>>,
     covers: RwLock<HashMap<String, String>>,
 }
 
@@ -73,26 +86,36 @@ type ActivePreview = Arc<RwLock<Option<Preview>>>;
 
 struct Preview {
     grant: AuthorizedAsset,
-    manifest: Arc<PreviewManifest>,
     session: String,
-    resources: HashMap<String, Resource>,
+    bundle: Arc<PreviewBundle>,
     policy: String,
 }
 
 impl Preview {
-    fn matches(&self, grant: &AuthorizedAsset) -> bool {
-        self.grant.is_valid()
-            && self.grant.repository == grant.repository
-            && self.grant.version == grant.version
-    }
-
     fn resource(&self, session: &str, path: &str) -> Option<&Resource> {
         if self.session == session && self.grant.is_valid() {
-            self.resources.get(path)
+            self.bundle.resources.get(path)
         } else {
             None
         }
     }
+}
+
+struct PreviewBundle {
+    manifest: Arc<PreviewManifest>,
+    resources: HashMap<String, Resource>,
+}
+
+struct WarmedPreview {
+    grant: AuthorizedAsset,
+    bundle: BundleReceiver,
+}
+
+type BundleReceiver = watch::Receiver<Option<Arc<PreviewBundle>>>;
+
+enum Preparation {
+    Load(watch::Sender<Option<Arc<PreviewBundle>>>),
+    Wait(BundleReceiver),
 }
 
 struct Resource {
@@ -148,6 +171,22 @@ impl<'a> AssetSource<'a> {
         check_integrity(file, &bytes)?;
         Ok(bytes)
     }
+
+    async fn bundle(&self, manifest: PreviewManifest) -> Result<Arc<PreviewBundle>, PreviewError> {
+        let resources = stream::iter(manifest.files.clone())
+            .map(|file| async move {
+                let mime = resource_mime(&file.path).ok_or(PreviewError::InvalidAsset)?;
+                let bytes = self.read_verified(&file).await?;
+                Ok((file.path, Resource { mime, bytes }))
+            })
+            .buffer_unordered(CONCURRENT_RESOURCE_READS)
+            .try_collect()
+            .await?;
+        Ok(Arc::new(PreviewBundle {
+            manifest: Arc::new(manifest),
+            resources,
+        }))
+    }
 }
 
 impl PreviewServer {
@@ -179,10 +218,85 @@ impl PreviewServer {
         })
     }
 
+    pub async fn prepare(&self, grant: AuthorizedAsset) -> Result<PrepareStatus, PreviewError> {
+        ensure_authorized(&grant)?;
+        let deadline = Instant::now() + OPEN_TIMEOUT;
+        let preparation = {
+            let mut warmed = self
+                .warmed
+                .write()
+                .map_err(|_| PreviewError::ServerUnavailable)?;
+            match warmed.as_ref() {
+                Some(current)
+                    if same_version(&current.grant, &grant)
+                        && (current.bundle.has_changed().is_ok()
+                            || current.bundle.borrow().is_some()) =>
+                {
+                    Preparation::Wait(current.bundle.clone())
+                }
+                Some(current) if current.bundle.has_changed().is_ok() => {
+                    return Ok(PrepareStatus::Busy);
+                }
+                _ => {
+                    let (sender, bundle) = watch::channel(None);
+                    *warmed = Some(WarmedPreview {
+                        grant: grant.clone(),
+                        bundle,
+                    });
+                    Preparation::Load(sender)
+                }
+            }
+        };
+
+        timeout_at(deadline, async {
+            let status = match preparation {
+                Preparation::Load(sender) => {
+                    let source = AssetSource::new(&grant).await?;
+                    let manifest = source.manifest().await?;
+                    if manifest.files.iter().map(|file| file.bytes).sum::<usize>()
+                        > MAX_WARMED_BYTES
+                    {
+                        return Ok(PrepareStatus::Unavailable);
+                    }
+                    let bundle = source.bundle(manifest).await?;
+                    ensure_authorized(&grant)?;
+                    sender.send_replace(Some(bundle));
+                    PrepareStatus::Ready
+                }
+                Preparation::Wait(mut receiver) => {
+                    if receiver.wait_for(Option::is_some).await.is_ok() {
+                        PrepareStatus::Ready
+                    } else {
+                        PrepareStatus::Unavailable
+                    }
+                }
+            };
+            ensure_authorized(&grant)?;
+            Ok(status)
+        })
+        .await
+        .map_err(|_| PreviewError::ConnectionFailed)?
+    }
+
+    fn warmed_receiver(
+        &self,
+        grant: &AuthorizedAsset,
+    ) -> Result<Option<BundleReceiver>, PreviewError> {
+        let warmed = self
+            .warmed
+            .read()
+            .map_err(|_| PreviewError::ServerUnavailable)?;
+        Ok(warmed
+            .as_ref()
+            .filter(|warmed| same_version(&warmed.grant, grant))
+            .map(|warmed| warmed.bundle.clone()))
+    }
+
     pub async fn open(
         &self,
         grant: AuthorizedAsset,
         variant_id: Option<&str>,
+        warmed_only: bool,
     ) -> Result<PreviewTicket, PreviewError> {
         if !self.guard_ready.load(Ordering::Acquire) {
             return Err(PreviewError::ServerUnavailable);
@@ -190,7 +304,7 @@ impl PreviewServer {
         let deadline = Instant::now() + OPEN_TIMEOUT;
         timeout_at(
             deadline,
-            self.open_with_deadline(grant, variant_id, deadline),
+            self.open_with_deadline(grant, variant_id, warmed_only, deadline),
         )
         .await
         .map_err(|_| PreviewError::ConnectionFailed)?
@@ -200,6 +314,7 @@ impl PreviewServer {
         &self,
         grant: AuthorizedAsset,
         variant_id: Option<&str>,
+        warmed_only: bool,
         deadline: Instant,
     ) -> Result<PreviewTicket, PreviewError> {
         let _opening = self.opening.lock().await;
@@ -211,26 +326,42 @@ impl PreviewServer {
                 .write()
                 .map_err(|_| PreviewError::ServerUnavailable)?;
             ensure_open(&grant, deadline)?;
-            if let Some(preview) = active.as_mut().filter(|preview| preview.matches(&grant)) {
-                let entry = preview_entry(&preview.manifest, variant_id)?;
+            if let Some(preview) = active
+                .as_mut()
+                .filter(|preview| same_version(&preview.grant, &grant))
+            {
+                let entry = preview_entry(&preview.bundle.manifest, variant_id)?;
                 let (ticket, policy) = new_ticket(port, entry);
                 preview.session = ticket.session.clone();
                 preview.policy = policy;
                 preview.grant = grant;
                 return Ok(ticket);
             }
-            *active = None;
+            if !warmed_only {
+                *active = None;
+            }
         }
 
-        let source = AssetSource::new(&grant).await?;
-        let manifest = source.manifest().await?;
-        let entry = preview_entry(&manifest, variant_id)?;
-        let mut resources = HashMap::new();
-        for file in &manifest.files {
-            let mime = resource_mime(&file.path).ok_or(PreviewError::InvalidAsset)?;
-            let bytes = source.read_verified(file).await?;
-            resources.insert(file.path.clone(), Resource { mime, bytes });
-        }
+        let warmed = match self.warmed_receiver(&grant)? {
+            Some(receiver) if warmed_only => receiver.borrow().clone(),
+            Some(mut receiver) => receiver
+                .wait_for(Option::is_some)
+                .await
+                .ok()
+                .and_then(|bundle| bundle.clone()),
+            None => None,
+        };
+        let bundle = match warmed {
+            Some(bundle) => bundle,
+            None if warmed_only => return Err(PreviewError::BundleUnavailable),
+            None => {
+                let source = AssetSource::new(&grant).await?;
+                let manifest = source.manifest().await?;
+                preview_entry(&manifest, variant_id)?;
+                source.bundle(manifest).await?
+            }
+        };
+        let entry = preview_entry(&bundle.manifest, variant_id)?;
 
         let (ticket, policy) = new_ticket(port, entry);
         let mut active = self
@@ -240,9 +371,8 @@ impl PreviewServer {
         ensure_open(&grant, deadline)?;
         *active = Some(Preview {
             grant,
-            manifest: Arc::new(manifest),
             session: ticket.session.clone(),
-            resources,
+            bundle,
             policy,
         });
         Ok(ticket)
@@ -292,10 +422,20 @@ impl PreviewServer {
             .active
             .read()
             .map_err(|_| PreviewError::ServerUnavailable)?;
-        Ok(active
+        let manifest = active
             .as_ref()
-            .filter(|preview| preview.matches(grant))
-            .map(|preview| preview.manifest.clone()))
+            .filter(|preview| same_version(&preview.grant, grant))
+            .map(|preview| preview.bundle.manifest.clone());
+        drop(active);
+        if manifest.is_some() {
+            return Ok(manifest);
+        }
+        Ok(self.warmed_receiver(grant)?.and_then(|receiver| {
+            receiver
+                .borrow()
+                .as_ref()
+                .map(|bundle| bundle.manifest.clone())
+        }))
     }
 
     pub async fn load_cover(&self, grant: AuthorizedAsset) -> Result<String, PreviewError> {
@@ -357,6 +497,10 @@ impl PreviewServer {
         });
         Ok(port)
     }
+}
+
+fn same_version(current: &AuthorizedAsset, next: &AuthorizedAsset) -> bool {
+    current.is_valid() && current.repository == next.repository && current.version == next.version
 }
 
 fn ensure_authorized(grant: &AuthorizedAsset) -> Result<(), PreviewError> {

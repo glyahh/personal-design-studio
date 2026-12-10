@@ -919,6 +919,7 @@ button:disabled {
 }
 
 .asset-card-media {
+  position: relative;
   width: 100%;
   aspect-ratio: 16 / 10;
   border-radius: var(--radius-xs);
@@ -932,6 +933,13 @@ button:disabled {
   width: 100%;
   height: 100%;
   border: 0;
+}
+
+.asset-card-preview-frame[aria-hidden="true"] {
+  position: absolute;
+  inset: 0;
+  background: var(--studio-surface-subtle);
+  pointer-events: none;
 }
 
 .asset-card-try {
