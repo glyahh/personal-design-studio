@@ -145,9 +145,6 @@ export function WindowTitlebar({
         >
           <House size={15} strokeWidth={1.65} aria-hidden="true" />
         </motion.button>
-        <span className="studio-titlebar-name" data-tauri-drag-region>
-          <span className="studio-mark" aria-hidden="true" /> Personal Design Studio
-        </span>
       </div>
 
       <div

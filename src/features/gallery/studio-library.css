@@ -14,22 +14,6 @@
   background: var(--paper);
   z-index: 30;
 }
-.studio-library .studio-titlebar-name {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  color: var(--studio-ink);
-  font-size: 14px;
-  letter-spacing: -0.04em;
-  font-weight: 680;
-}
-.studio-mark {
-  display: block;
-  width: 18px;
-  height: 18px;
-  background: var(--brick);
-  clip-path: polygon(0 0, 100% 0, 100% 38%, 38% 38%, 38% 100%, 0 100%);
-}
 .studio-library .titlebar-tool-btn {
   height: 34px;
   width: 35px;
