@@ -1,6 +1,6 @@
 {
   "name": "personal-design-studio",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "A Swiss-style Windows desktop shell for curating, previewing, and reusing UI/UX design assets.",
   "license": "MIT",
   "private": true,
