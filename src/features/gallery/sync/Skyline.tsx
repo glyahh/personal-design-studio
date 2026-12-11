@@ -79,18 +79,30 @@ function paint(
   }
 }
 
-export function Skyline() {
+export function Skyline({ completion }: { completion: number | null }) {
+  const cycleStart = useRef<number | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const reduced = useSyncExternalStore(subscribe, () => reducedMotion.matches);
   useEffect(() => {
     const element = canvas.current;
     const ctx = element?.getContext("2d");
-    if (!element || !ctx) return;
+    if (!element || !ctx) {
+      cycleStart.current = null;
+      return;
+    }
+    element.hidden = false;
     const pixels = skylinePixels();
-    let start: number | undefined;
     let frame: number;
     const draw = (time: number) => {
-      start ??= time;
+      cycleStart.current ??= time;
+      const elapsed = time - cycleStart.current;
+      if (elapsed >= cycleMs && completion !== null) {
+        element.hidden = true;
+        cycleStart.current = null;
+        return;
+      }
+      const position = elapsed % cycleMs;
+      if (elapsed >= cycleMs) cycleStart.current = time - position;
       const width = Math.round(span * window.devicePixelRatio);
       const height = Math.round(baseline * window.devicePixelRatio);
       if (element.width !== width || element.height !== height) {
@@ -98,12 +110,12 @@ export function Skyline() {
         element.height = height;
         ctx.setTransform(width / span, 0, 0, height / baseline, 0, 0);
       }
-      paint(ctx, pixels, ((time - start) % cycleMs) / cycleMs);
+      paint(ctx, pixels, position / cycleMs);
       frame = requestAnimationFrame(draw);
     };
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
-  }, [reduced]);
+  }, [reduced, completion]);
 
   return reduced ? null : <canvas ref={canvas} />;
 }
