@@ -11,11 +11,9 @@ import {
   Image,
   RotateCcw,
   Archive,
-  RefreshCw,
   Box,
   Check,
   ChevronLeft,
-  Cloud,
   CloudOff,
   Columns2,
   FileText,
@@ -31,6 +29,8 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -57,7 +57,7 @@ import { cn } from "@/lib/utils";
 import { useCatalog, message, type CatalogItem } from "./catalog";
 import { useNavigation } from "./navigation";
 import { componentCode, readFiles, decode } from "./packages";
-import { Collect, SyncPanel, imageData, Sheet } from "./LibraryTools";
+import { Collect, imageData, Sheet } from "./LibraryTools";
 import { AgentPage, type AgentInput } from "./AgentPage";
 import { zipSync } from "fflate";
 import { invoke } from "@tauri-apps/api/core";
@@ -75,6 +75,8 @@ import {
   type PreviewIntent,
   type PreviewState,
 } from "./preview";
+
+const SyncPanel = lazy(() => import("./sync/SyncPanel").then(({ SyncPanel }) => ({ default: SyncPanel })));
 
 const categories = [
   { id: "all", label: "全部素材", Icon: LayoutGrid },
@@ -303,7 +305,8 @@ export function Gallery() {
 
   const [customNames, setCustomNames] = useState<Record<string, string>>({});
   const assetsRepository = library?.repository ?? catalog.snapshot?.assetsRepository ?? null;
-  const [renamingCardId, setRenamingCardId] = useState<string | null>(null);
+  const [renamingCard, setRenamingCard] = useState<CatalogItem | null>(null);
+  const renamingCardId = renamingCard?.id;
   const [cardDraftName, setCardDraftName] = useState("");
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const hovered = useRef<HoverPreview | null>(null);
@@ -371,9 +374,14 @@ export function Gallery() {
   const getDisplayName = (item: CatalogItem) =>
     item.revision ? item.name : (customNames[item.id] ?? item.name);
 
-  const handleRenameAsset = (id: string, nextName: string) => {
+  const handleRenameAsset = (original: CatalogItem, nextName: string) => {
+    const { id } = original;
     const trimmed = nextName.trim();
     const local = library?.items.find((row) => row.id === id);
+    if (original.revision !== local?.revision) {
+      setToast("素材已更新，请核对后再重命名");
+      return;
+    }
     if (local) {
       if (trimmed && trimmed !== local.name)
         void save({ ...local, name: trimmed }).catch((e) => setToast(message(e)));
@@ -392,17 +400,19 @@ export function Gallery() {
 
   const beginCardRename = (item: CatalogItem) => {
     setCardDraftName(getDisplayName(item));
-    setRenamingCardId(item.id);
+    setRenamingCard(item);
   };
 
-  const commitCardRename = (item: CatalogItem) => {
+  const commitCardRename = () => {
+    const item = renamingCard;
+    if (!item) return;
     const trimmed = cardDraftName.trim();
     if (trimmed === item.name) {
-      handleRenameAsset(item.id, "");
+      handleRenameAsset(item, "");
     } else if (trimmed !== getDisplayName(item)) {
-      handleRenameAsset(item.id, trimmed);
+      handleRenameAsset(item, trimmed);
     }
-    setRenamingCardId(null);
+    setRenamingCard(null);
   };
 
   const assetsAuthorized = !!library || catalog.snapshot?.authorized === true;
@@ -917,7 +927,9 @@ export function Gallery() {
         homeMode={homeMode}
         pinned={nav.pin}
         agent={agent}
-        pending={!!store.notice || !!library?.items.some((x) => x.dirty || x.conflict)}
+        syncOpen={panel === "sync"}
+        syncPhase={store.sync.view.phase}
+        pending={!!store.notice}
         onSync={() => setPanel("sync")}
         onAgent={() => {
           if (agent) location.hash = "/library";
@@ -1322,14 +1334,14 @@ export function Gallery() {
                                         maxLength={120}
                                         aria-label="重命名素材"
                                         onChange={(event) => setCardDraftName(event.target.value)}
-                                        onBlur={() => commitCardRename(item)}
+                                        onBlur={() => commitCardRename()}
                                         onKeyDown={(event) => {
                                           if (event.key === "Enter") {
                                             event.preventDefault();
-                                            commitCardRename(item);
+                                            commitCardRename();
                                           } else if (event.key === "Escape") {
                                             event.preventDefault();
-                                            setRenamingCardId(null);
+                                            setRenamingCard(null);
                                           }
                                         }}
                                       />
@@ -1338,7 +1350,7 @@ export function Gallery() {
                                         className="card-rename-confirm"
                                         aria-label="保存"
                                         onMouseDown={(event) => event.preventDefault()}
-                                        onClick={() => commitCardRename(item)}
+                                        onClick={() => commitCardRename()}
                                       >
                                         <Check size={12} strokeWidth={2} aria-hidden="true" />
                                       </button>
@@ -1506,7 +1518,7 @@ export function Gallery() {
             <button
               className="studio-btn-outline"
               onClick={() => {
-                toggleItem(removeTarget, { shared: false, trashed: true });
+                void save({ ...removeTarget, trashed: true }, undefined, true).catch(handleError);
                 setRemoveTarget(undefined);
               }}
             >
@@ -1515,17 +1527,21 @@ export function Gallery() {
             <button
               className="studio-btn-outline"
               onClick={() => {
-                toggleItem(removeTarget, { shared: true, trashed: true });
+                toggleItem(removeTarget, { trashed: true });
                 setRemoveTarget(undefined);
               }}
             >
-              同步删除记录
+              同步移到废纸篓
             </button>
           </div>
         </Sheet>
       )}
       {panel === "collect" && <Collect save={save} close={() => setPanel(null)} added={added} />}
-      {panel === "sync" && <SyncPanel store={store} close={() => setPanel(null)} />}
+      {panel === "sync" && (
+        <Suspense fallback={null}>
+          <SyncPanel store={store} close={() => setPanel(null)} />
+        </Suspense>
+      )}
       {toast && (
         <div className="library-toast" role="status">
           {toast}
@@ -1638,26 +1654,13 @@ export function Gallery() {
                 </button>
               </>
             )}
-            {library?.repository && (
-              <button
-                role="menuitem"
-                className="studio-context-item"
-                onClick={() => {
-                  setContextMenu(null);
-                  toggleItem(menuItem, { shared: !menuItem.shared });
-                }}
-              >
-                <RefreshCw size={14} />
-                {menuItem.shared ? "停止同步" : "加入同步"}
-              </button>
-            )}
             <button
               role="menuitem"
               className="studio-context-item"
               onClick={() => {
                 setContextMenu(null);
-                if (menuItem.shared) setRemoveTarget(menuItem);
-                else toggleItem(menuItem, { trashed: true });
+                if (store.sync.view.enabled) setRemoveTarget(menuItem);
+                else void save({ ...menuItem, trashed: true }, undefined, true).catch(handleError);
               }}
             >
               <Trash2 size={14} />

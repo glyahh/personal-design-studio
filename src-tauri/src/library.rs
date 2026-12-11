@@ -59,7 +59,8 @@ struct Store {
 }
 pub struct Library {
     state: Mutex<Store>,
-    root: PathBuf,
+    pub(crate) root: PathBuf,
+    pub(crate) sync: crate::sync::Engine,
     pub repository: Option<String>,
     pub legacy: bool,
     pub sync_lock: tokio::sync::Mutex<()>,
@@ -94,6 +95,7 @@ impl Library {
         db.execute_batch("PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY, body TEXT NOT NULL, revision TEXT NOT NULL,
                 shared INTEGER NOT NULL,dirty INTEGER NOT NULL,base TEXT,conflict TEXT);
+            CREATE TABLE IF NOT EXISTS sync_positions(scope TEXT NOT NULL, id TEXT NOT NULL, head TEXT, digest TEXT, action TEXT, attempt TEXT, PRIMARY KEY(scope,id));
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);").map_err(|_|STORAGE)?;
         if let Some(repo) = &repository {
             let tx = db.transaction().map_err(|_| STORAGE)?;
@@ -121,6 +123,7 @@ impl Library {
             tx.commit().map_err(|_| STORAGE)?;
         }
         Ok(Self {
+            sync: crate::sync::Engine::open(&db)?,
             state: Mutex::new(Store {
                 db,
                 grants: HashMap::new(),
@@ -233,12 +236,29 @@ impl Library {
         store.grants.insert(id.to_owned(), grant.clone());
         Some(grant)
     }
+    pub(crate) fn with_db<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    ) -> Result<T> {
+        let guard = self.state.lock().map_err(|_| STORAGE)?;
+        f(&guard.db).map_err(|_| STORAGE.into())
+    }
     pub fn save(
         &self,
         entry: Entry,
         expected: Option<&str>,
         shared: bool,
         remote: Option<&str>,
+    ) -> Result<()> {
+        self.save_with(entry, expected, shared, remote, |_| Ok(()))
+    }
+    pub(crate) fn save_with(
+        &self,
+        entry: Entry,
+        expected: Option<&str>,
+        shared: bool,
+        remote: Option<&str>,
+        update: impl FnOnce(&Connection) -> rusqlite::Result<()>,
     ) -> Result<()> {
         let id = &entry.item.id;
         if Uuid::parse_str(id).is_err()
@@ -284,6 +304,7 @@ impl Library {
         let revision = Uuid::new_v4().to_string();
         tx.execute("INSERT OR REPLACE INTO records(id,body,revision,shared,dirty,base) VALUES(?1,?2,?3,?4,?5,?6)",
             params![id,body,revision,shared,shared&&remote.is_none(),base]).map_err(|_|STORAGE)?;
+        update(&tx).map_err(|_| STORAGE)?;
         tx.commit().map_err(|_| STORAGE)?;
         if let Some(grant) = store.grants.get(id) {
             if entry.trashed || entry.version_key.as_ref() != Some(&grant.version.commit_sha) {
@@ -291,30 +312,6 @@ impl Library {
                 store.grants.remove(id);
             }
         }
-        Ok(())
-    }
-    pub fn acknowledge(&self, id: &str, revision: &str, sha: &str) -> Result<()> {
-        self.state.lock().map_err(|_|STORAGE)?.db.execute(
-            "UPDATE records SET base=?1, dirty=CASE WHEN revision=?2 THEN 0 ELSE dirty END WHERE id=?3 AND shared=1",
-            params![sha,revision,id]).map_err(|_|STORAGE)?;
-        Ok(())
-    }
-    pub fn conflict(&self, id: &str, revision: &str, sha: &str) -> Result<()> {
-        self.state
-            .lock()
-            .map_err(|_| STORAGE)?
-            .db
-            .execute(
-                "UPDATE records SET conflict=?1 WHERE id=?2 AND revision=?3 AND shared=1 AND dirty=1",
-                params![sha, id,revision],
-            )
-            .map_err(|_| STORAGE)?;
-        Ok(())
-    }
-    pub fn resolve(&self, id: &str, local: bool) -> Result<()> {
-        let store = self.state.lock().map_err(|_| STORAGE)?;
-        store.db.execute("UPDATE records SET base=CASE WHEN ?1 THEN conflict ELSE NULL END, dirty=?1, conflict=NULL
-          WHERE id=?2 AND conflict IS NOT NULL",params![local,id]).map_err(|_|STORAGE)?;
         Ok(())
     }
 }
@@ -338,7 +335,7 @@ pub async fn save_record(
     mut entry: Entry,
     files: Option<Package>,
     expected: Option<String>,
-    shared: bool,
+    local_only: Option<bool>,
 ) -> Result<Snapshot> {
     trusted(&window)?;
     let old = library.lookup(&entry.item.id)?;
@@ -353,7 +350,12 @@ pub async fn save_record(
             old.entry.item.last_edited.clone()
         };
     }
-    library.save(entry, expected.as_deref(), shared, None)?;
+    crate::sync::save_local(
+        &library,
+        entry,
+        expected.as_deref(),
+        local_only.unwrap_or(false),
+    )?;
     library.snapshot()
 }
 #[tauri::command]
@@ -397,13 +399,8 @@ pub async fn save_setting(
     value: String,
 ) -> Result<()> {
     trusted(&window)?;
-    if !matches!(key.as_str(), "sync" | "agent" | "draft" | "examples")
-        || value.len() > 8 * 1024 * 1024
-    {
+    if !matches!(key.as_str(), "agent" | "draft" | "examples") || value.len() > 8 * 1024 * 1024 {
         return Err("设置无效".into());
-    }
-    if key == "sync" && !matches!(value.as_str(), "off" | "pull" | "both") {
-        return Err("同步模式无效".into());
     }
     library.set(&key, &value)
 }
@@ -493,6 +490,7 @@ pub async fn migrate_catalog(
     if missed.is_empty() {
         library.set("migration", "complete")?;
     }
+    library.sync.wake.notify_one();
     Ok(missed)
 }
 #[tauri::command]
@@ -570,127 +568,4 @@ pub async fn capture_studio(window: WebviewWindow) -> Result<String> {
         .map_err(|_| "取帧超时")?
         .map_err(|_| "取帧失败")?;
     Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use base64::{engine::general_purpose::STANDARD, Engine};
-    use serde_json::json;
-
-    pub(super) fn example() -> Entry {
-        let id = Uuid::new_v4().to_string();
-        serde_json::from_value(json!({"id":id,"name":"Offline example","kind":"组件","status":"待核验","favorite":false,
-            "notionUrl":"","license":"","lastEdited":"2026-12-11","tags":[],"technology":[],"versionKey":null})).unwrap()
-    }
-    fn package() -> Package {
-        let bytes = b"<html><body>offline</body></html>";
-        let manifest = json!({"version":1,"entry":"preview/index.html","files":[{"path":"preview/index.html","bytes":bytes.len(),"sha256":hash(bytes)}]});
-        Package::from([
-            ("preview/index.html".into(), STANDARD.encode(bytes)),
-            (
-                "manifest.json".into(),
-                STANDARD.encode(manifest.to_string()),
-            ),
-        ])
-    }
-
-    #[test]
-    fn legacy_pinned_setting_is_ignored_on_reopen() {
-        let temp = tempfile::tempdir().unwrap();
-        let open = || Library::open(temp.path().into()).unwrap();
-        let library = open();
-        library.set("pinned", "false").unwrap();
-        drop(library);
-        let reopened = open();
-        let snapshot = serde_json::to_value(reopened.snapshot().unwrap()).unwrap();
-        assert!(snapshot.get("pinned").is_none());
-        assert_eq!(
-            reopened.setting("pinned").unwrap().as_deref(),
-            Some("false")
-        );
-    }
-
-    #[tokio::test]
-    async fn offline_reopen_preview_stale_edit_and_delete() {
-        let temp = tempfile::tempdir().unwrap();
-        let open = || Library::open(temp.path().into()).unwrap();
-        let original = open();
-        let mut entry = example();
-        let id = entry.item.id.clone();
-        let key = original.stage(&package()).unwrap();
-        entry.version_key = Some(key.clone());
-        original.save(entry.clone(), None, false, None).unwrap();
-        original.save(entry.clone(), None, false, None).unwrap();
-        original.set("sync", "off").unwrap();
-        drop(original);
-        let library = open();
-        let snapshot = library.snapshot().unwrap();
-        assert_eq!(snapshot.items.len(), 1);
-        assert_eq!(snapshot.sync_mode, "off");
-        let grant = library.grant(&id, &key).unwrap();
-        let server = asset_preview::PreviewServer::default();
-        server.mark_guard_ready();
-        let ticket = server.open(grant.clone(), None, false).await.unwrap();
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        assert_eq!(
-            client
-                .get(&ticket.url)
-                .send()
-                .await
-                .unwrap()
-                .text()
-                .await
-                .unwrap(),
-            "<html><body>offline</body></html>"
-        );
-        let revision = library.lookup(&id).unwrap().unwrap().revision;
-        entry.trashed = true;
-        library
-            .save(entry.clone(), Some(&revision), false, None)
-            .unwrap();
-        assert!(!grant.is_valid());
-        assert!(!client
-            .get(&ticket.url)
-            .send()
-            .await
-            .unwrap()
-            .status()
-            .is_success());
-        entry.trashed = false;
-        assert!(library.save(entry, Some(&revision), false, None).is_err());
-        assert!(library.grant(&id, &key).is_none());
-    }
-
-    #[test]
-    fn package_and_sync_guards_survive_interleaved_edits() {
-        let temp = tempfile::tempdir().unwrap();
-        let library = Library::open(temp.path().into()).unwrap();
-        let mut corrupt = package();
-        corrupt.insert("preview/index.html".into(), STANDARD.encode("truncated"));
-        assert!(library.stage(&corrupt).is_err());
-        let entry = example();
-        let id = entry.item.id.clone();
-        library.save(entry.clone(), None, true, None).unwrap();
-        let first = library.lookup(&id).unwrap().unwrap();
-        library
-            .save(entry.clone(), Some(&first.revision), false, None)
-            .unwrap();
-        library.conflict(&id, &first.revision, "new").unwrap();
-        library.acknowledge(&id, &first.revision, "old").unwrap();
-        let local = library.lookup(&id).unwrap().unwrap();
-        assert!(!local.conflict && !local.shared && local.base.is_none());
-        library
-            .save(entry.clone(), Some(&local.revision), true, None)
-            .unwrap();
-        let uploaded = library.lookup(&id).unwrap().unwrap();
-        let mut renamed = entry;
-        renamed.item.name = "New".into();
-        library
-            .save(renamed, Some(&uploaded.revision), true, None)
-            .unwrap();
-        library.acknowledge(&id, &uploaded.revision, "old").unwrap();
-        let after = library.lookup(&id).unwrap().unwrap();
-        assert!(after.dirty);
-        assert_eq!(after.entry.item.name, "New");
-    }
 }

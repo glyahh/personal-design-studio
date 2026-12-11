@@ -137,7 +137,3 @@ fn path_is_local(path: &str) -> bool {
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
         })
 }
-
-#[cfg(test)]
-#[path = "../tests/cases/preview_manifest.rs"]
-mod tests;

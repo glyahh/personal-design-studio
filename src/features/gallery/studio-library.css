@@ -18,6 +18,19 @@
   height: 34px;
   width: 35px;
 }
+.sync-spin {
+  animation: sync-spin 1200ms linear infinite;
+}
+@keyframes sync-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sync-spin {
+    animation: none;
+  }
+}
 .studio-agent-link {
   display: flex;
   align-items: center;

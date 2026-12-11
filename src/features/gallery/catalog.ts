@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { useSync } from "./sync/state";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export interface CatalogItem {
@@ -79,9 +80,13 @@ export interface LibrarySnapshot {
   syncMode: "off" | "pull" | "both";
   lastSync: string | null;
 }
-export type SaveItem = (item: CatalogItem, files?: Record<string, string>) => Promise<void>;
+export type SaveItem = (
+  item: CatalogItem,
+  files?: Record<string, string>,
+  localOnly?: boolean,
+) => Promise<void>;
 type ReadableSetting = "agent" | "draft" | "examples";
-export function setting(key: ReadableSetting | "sync", value: string) {
+export function setting(key: ReadableSetting, value: string) {
   if (!isTauri()) {
     localStorage.setItem("studio." + key, value);
     return Promise.resolve();
@@ -101,10 +106,8 @@ export function useCatalog() {
     snapshot: null,
   });
   const [library, setLibrary] = useState<LibrarySnapshot | null>(null);
-  const [syncing, setSyncing] = useState(false);
   const [notice, setNotice] = useState("");
   const generation = useRef(0);
-  const running = useRef(false);
   const migrating = useRef(false);
   const reload = useCallback(async () => {
     if (!isTauri()) return null;
@@ -113,13 +116,18 @@ export function useCatalog() {
     if (epoch === generation.current && local) setLibrary(local);
     return local;
   }, []);
+  const report = useCallback((error: unknown) => setNotice(message(error)), []);
+  const sync = useSync(reload, report);
+  const readSync = sync.read;
   const migrate = useCallback(async () => {
     if (migrating.current || !isTauri()) return;
     migrating.current = true;
+    setNotice("");
     setCatalog((prev) => ({ kind: "loading", snapshot: prev.snapshot }));
     try {
       const result = await loadCatalog();
       setCatalog(result);
+      if (result.kind === "failed") setNotice(result.message);
       if (result.kind === "ready") {
         const missed = await invoke<string[]>("migrate_catalog");
         await reload();
@@ -131,27 +139,12 @@ export function useCatalog() {
       migrating.current = false;
     }
   }, [reload]);
-  const sync = useCallback(async () => {
-    if (running.current || !isTauri()) return;
-    running.current = true;
-    setSyncing(true);
-    try {
-      await invoke("sync_library");
-      setNotice("");
-    } catch (e) {
-      setNotice(message(e));
-    } finally {
-      running.current = false;
-      setSyncing(false);
-      await reload().catch((e) => setNotice(message(e)));
-    }
-  }, [reload]);
   useEffect(() => {
     let active = true;
     void reload()
       .then(async (local) => {
         if (!isTauri() || !active) return;
-        if (local && (!local.hasLegacy || local.migrationDone)) {
+        if (local) {
           setCatalog({ kind: "local", snapshot: null });
           return;
         }
@@ -169,39 +162,25 @@ export function useCatalog() {
       active = false;
     };
   }, [reload, migrate]);
-  const mode = library?.syncMode;
-  const repository = library?.repository;
-  useEffect(() => {
-    if (!repository || mode === "off") return;
-    const first = setTimeout(sync, 1800);
-    const timer = setInterval(sync, 15 * 60 * 1000);
-    window.addEventListener("online", sync);
-    return () => {
-      clearTimeout(first);
-      clearInterval(timer);
-      window.removeEventListener("online", sync);
-    };
-  }, [mode, repository, sync]);
-  const save: SaveItem = useCallback(async (item, files) => {
-    const { revision, shared, dirty, conflict, ...entry } = item;
-    const updated = await invoke<LibrarySnapshot>("save_record", {
-      entry,
-      expected: revision ?? null,
-      files: files ?? null,
-      shared: shared ?? false,
-    });
-    ++generation.current;
-    setLibrary(updated);
-  }, []);
-  const pending = library?.items
-    .filter((i) => i.dirty && !i.conflict)
-    .map((i) => i.revision)
-    .join(",");
-  useEffect(() => {
-    if (!pending || mode !== "both" || !repository) return;
-    const id = setTimeout(sync, 5000);
-    return () => clearTimeout(id);
-  }, [pending, mode, repository, sync]);
+  const save: SaveItem = useCallback(
+    async (item, files, localOnly = false) => {
+      const { revision, shared, dirty, conflict, ...entry } = item;
+      const before = ++generation.current;
+      const updated = await invoke<LibrarySnapshot>("save_record", {
+        entry,
+        expected: revision ?? null,
+        files: files ?? null,
+        localOnly,
+      }).catch(async (error: unknown) => {
+        await reload().catch(report);
+        throw error;
+      });
+      if (generation.current === before) setLibrary(updated);
+      else await reload().catch(report);
+      void readSync().catch(report);
+    },
+    [reload, report, readSync],
+  );
   return {
     catalog,
     library,
@@ -210,7 +189,6 @@ export function useCatalog() {
     migrate,
     refresh: migrate,
     sync,
-    syncing,
     notice,
     setNotice,
   };

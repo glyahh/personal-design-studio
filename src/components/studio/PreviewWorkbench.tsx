@@ -45,7 +45,7 @@ interface PreviewWorkbenchProps {
   onRetryDetails: () => void;
   onOpenPreview: (item: CatalogItem) => void;
   onClosePreview: () => void;
-  onRename: (id: string, nextName: string) => void;
+  onRename: (original: CatalogItem, nextName: string) => void;
 }
 
 const SPRING_BOUNCY = {
@@ -171,7 +171,7 @@ export function PreviewWorkbench({
     identity: string;
     result: { text: string } | { error: string };
   } | null>(null);
-  const [editingTitle, setEditingTitle] = useState(false);
+  const [editingTitle, setEditingTitle] = useState<CatalogItem | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
   const titleInputRef = useRef<HTMLInputElement>(null);
 
@@ -219,7 +219,7 @@ export function PreviewWorkbench({
     setFullscreen(false);
     setViewport("desktop");
     setReplayKey(0);
-    setEditingTitle(false);
+    setEditingTitle(null);
   }, [item?.id]);
 
   useEffect(() => {
@@ -274,18 +274,18 @@ export function PreviewWorkbench({
   const beginEditTitle = () => {
     if (!item) return;
     setDraftTitle(displayName);
-    setEditingTitle(true);
+    setEditingTitle(item);
   };
 
   const commitTitle = () => {
-    if (!item) return;
+    if (!editingTitle) return;
     const trimmed = draftTitle.trim();
-    if (trimmed === item.name) {
-      onRename(item.id, "");
+    if (trimmed === editingTitle.name) {
+      onRename(editingTitle, "");
     } else if (trimmed !== displayName) {
-      onRename(item.id, trimmed);
+      onRename(editingTitle, trimmed);
     }
-    setEditingTitle(false);
+    setEditingTitle(null);
   };
 
   if (!item) {
@@ -552,7 +552,7 @@ export function PreviewWorkbench({
                         commitTitle();
                       } else if (event.key === "Escape") {
                         event.preventDefault();
-                        setEditingTitle(false);
+                        setEditingTitle(null);
                       }
                     }}
                   />
@@ -573,8 +573,8 @@ export function PreviewWorkbench({
                       title="恢复原名"
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => {
-                        onRename(item.id, "");
-                        setEditingTitle(false);
+                        onRename(editingTitle, "");
+                        setEditingTitle(null);
                       }}
                     >
                       <Undo2 size={13} strokeWidth={1.8} aria-hidden="true" />
