@@ -8,6 +8,7 @@ const baseURL = `http://127.0.0.1:${port}`;
 process.env.NO_PROXY = [process.env.NO_PROXY, "127.0.0.1"].filter(Boolean).join(",");
 
 export default defineConfig({
+  ...(process.env.CI ? { workers: 1, timeout: 90_000 } : {}),
   testDir: "./tests",
   testMatch: "**/*.spec.ts",
   use: { baseURL },

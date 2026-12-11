@@ -28,7 +28,7 @@
 
 - **Borderless Native Windows Shell** — Custom frameless window powered by Tauri 2 and Windows DWM (`DWMWA_BORDER_COLOR` transparent border + Windows 11 native rounded corners), seamless native window controls, and hardened WebView2 settings that eliminate browser context menus, zoom, and status bars.
 - **Swiss Style × Creative Studio UI** — Warm off-white (`#F7F6F2`), charcoal ink (`#171615`), disciplined hairline borders, and muted brick red (`#B85648`) as the single accent color across a collapsible three-pane workspace.
-- **Welcome screen** Search or choose a category to open the library. The sidebar starts open and remembers your choice. Hover over a component to preview it and copy individual variants.
+- **Welcome screen** Search or choose a category to open the library. The sidebar opens on every launch. Collapsing it only affects the current session. Hover over a component to preview it and copy individual variants.
 - **Local storage** SQLite holds the catalog in AppData. SHA-256 identifies each immutable package. Import links, images, HTML, static folders, or ZIP files.
 - **Migration and sync** A configured Notion catalog supplies the initial pinned GitHub revisions. Use the cloud button to retry migration, manage background sync, and resolve conflicts.
 - **Agent workspace** Edit HTML and adjust colors offline, or use an installed and signed-in Codex CLI, local Ollama, or the OpenAI API. Confirm a draft to save it as a new component.
@@ -156,7 +156,7 @@ Create a Notion database (data source) with the following properties:
 | `GitHub 资产路径` | Rich text | For preview | Format: `assets/<slug>` (`a-z`, `0-9`, `-`, max 80 chars) |
 | `GitHub 提交 SHA` | Rich text | For preview | Full 40-character lowercase/hex Git commit SHA |
 | `技术栈` | Multi-select | Optional | e.g. `React`, `Motion`, `Tailwind`, `WebGL` |
-| `标签` | Multi-select | Optional | Shown as sidebar filter collections |
+| `标签` | Multi-select | Optional | Searchable without adding navigation entries |
 | `授权` | Rich text | Optional | License name or summary (e.g. `MIT`) |
 | `原始链接` | URL | Optional | Upstream source or reference URL |
 | `个人评分` | Number | Optional | Personal rating for sorting |

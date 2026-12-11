@@ -12,8 +12,7 @@ if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
     throw 'The installed WebView2 test must run as a standard user'
 }
 
-$install = Start-Process -FilePath $Installer -ArgumentList '/S', "/D=$InstallDirectory" -WindowStyle Hidden -Wait -PassThru
-if ($install.ExitCode -ne 0) { throw "Installer returned $($install.ExitCode)" }
+& (Join-Path $PSScriptRoot 'install-checked.ps1') -Installer $Installer -InstallDirectory $InstallDirectory
 & (Join-Path $PSScriptRoot 'installed-smoke.ps1') -InstallDirectory $InstallDirectory
 
 $env:PATH = "$(Join-Path $DriverRoot 'bin');$env:PATH"

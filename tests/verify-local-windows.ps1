@@ -45,10 +45,12 @@ try {
     Invoke-Gate clippy cargo @('clippy', '--manifest-path', $manifest, '--locked', '--target', $target, '--release', '--all-targets', '--', '-D', 'warnings')
     Invoke-Gate rust-tests cargo @('test', '--manifest-path', $manifest, '--locked', '--target', $target, '--release')
     Invoke-Gate browser pnpm.cmd @('test:browser')
-    Invoke-Gate installer pnpm.cmd @('exec', 'tauri', 'build', '--target', $target, '--bundles', 'nsis', '--', '--locked')
+    Invoke-Gate installer node.exe @('node_modules/@tauri-apps/cli/tauri.js', 'build', '--target', $target, '--bundles', 'nsis', '--', '--locked')
 
-    $bundle = "src-tauri/target/$target/release"
-    $installers = @(Get-ChildItem -LiteralPath "$bundle/bundle/nsis" -Filter '*-setup.exe' -File)
+    $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'src-tauri/target' }
+    $bundle = Join-Path $targetDir "$target/release"
+    $version = (Get-Content -Raw -LiteralPath 'src-tauri/tauri.conf.json' | ConvertFrom-Json).version
+    $installers = @(Get-ChildItem -LiteralPath "$bundle/bundle/nsis" -Filter "*_${version}_x64-setup.exe" -File)
     if ($installers.Count -ne 1) { throw 'Expected exactly one NSIS release candidate' }
     if (Get-Process -Name 'personal-design-studio' -ErrorAction SilentlyContinue) {
         throw 'Studio is open. The existing installation was left intact.'
@@ -59,8 +61,8 @@ try {
     Copy-Item -LiteralPath $installer.FullName -Destination $installerCopy
     if ((Get-FileHash -LiteralPath $installerCopy -Algorithm SHA256).Hash -ne $checksum) { throw 'Evidence installer checksum differs' }
     "$checksum  $($installer.Name)" | Set-Content -LiteralPath "$installerCopy.sha256" -Encoding ascii
-    $install = Start-Process -FilePath $installerCopy -ArgumentList '/S', "/D=$installPath" -WindowStyle Hidden -Wait -PassThru
-    if ($install.ExitCode -ne 0) { throw "Installer returned $($install.ExitCode)" }
+    Invoke-Gate candidate pnpm.cmd @('test:desktop', "$bundle/personal-design-studio.exe", $driver, (Join-Path $evidence 'candidate.png'))
+    & (Join-Path $PSScriptRoot 'install-checked.ps1') -Installer $installerCopy -InstallDirectory $installPath
     $applicationHash = (Get-FileHash -LiteralPath $application -Algorithm SHA256).Hash
     if ((Get-FileHash -LiteralPath "$bundle/personal-design-studio.exe" -Algorithm SHA256).Hash -ne $applicationHash) {
         throw 'Installed executable differs from the local release build'

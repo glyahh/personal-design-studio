@@ -11,6 +11,11 @@ test("the app starts on welcome and enters the library with navigation pinned", 
   page.on("request", (request) => requests.push(request.url()));
   await page.goto("/");
   const sidebar = page.locator('[aria-controls="library-navigation"]');
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(247, 246, 242)");
+  await expect(page.locator(".studio-home h1")).toHaveCSS("color", "rgb(23, 22, 21)");
+  await expect(page.getByRole("button", { name: "进入", exact: true })).toHaveCSS(
+    "background-color", "rgb(184, 86, 72)",
+  );
   await expect(sidebar).toHaveAttribute("aria-expanded", "false");
   await expect(sidebar).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("#library-navigation")).toHaveCount(0);
@@ -25,6 +30,30 @@ test("the app starts on welcome and enters the library with navigation pinned", 
   await page.getByRole("button", { name: "欢迎页" }).click();
   await expect(page.getByRole("heading", { name: /Personal Design Studio/i })).toBeVisible();
   expect(requests.every((url) => new URL(url).origin === new URL(page.url()).origin)).toBe(true);
+});
+
+test("fresh launch ignores a legacy collapsed preference and never saves the new choice", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem("seeded")) {
+      localStorage.setItem("studio.pinned", "false");
+      sessionStorage.setItem("seeded", "true");
+    }
+  });
+  await page.goto("/");
+  await enterLibrary(page);
+  const pin = page.locator('[aria-controls="library-navigation"]');
+  await expect(pin).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("navigation", { name: "素材分类" })).toBeVisible();
+  await pin.click();
+  await expect(page.getByRole("button", { name: "分类", exact: true })).toBeVisible();
+  await pin.click();
+  await expect(pin).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => localStorage.getItem("studio.pinned"))).toBe("false");
+  await pin.click();
+  await page.reload();
+  await enterLibrary(page);
+  await expect(pin).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("button", { name: "分类", exact: true })).toBeHidden();
 });
 
 test("direct Agent and library routes bypass welcome", async ({ page }) => {
@@ -358,6 +387,10 @@ test("hovering a collection style switches preview and copy together", async ({ 
   await expect(frosted).toHaveAttribute("aria-pressed", "true");
   await clear.press("Enter");
   await expect(modal.locator("iframe")).toHaveAttribute("src", "/preview-fixture/clear");
+  await modal.getByRole("button", { name: "复制此样式" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    '<div data-material="clear">sample</div>',
+  );
 });
 
 test("opens one interactive card, takes the latest style, and copies that style only", async ({
@@ -423,7 +456,7 @@ test("recovers the cached catalog and copies from the repository returned by the
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toContain("仓库：studio/current-assets");
 });
-test("the left edge peeks without reflow and pinning survives reload", async ({ page }) => {
+test("sidebar collapse lasts only for this session and peek never shifts the grid", async ({ page }) => {
   await page.goto("/");
   const nav = page.locator("#library-navigation");
   const pin = page.locator('[aria-controls="library-navigation"]');
@@ -433,7 +466,7 @@ test("the left edge peeks without reflow and pinning survives reload", async ({ 
   await expect(pin).toHaveAttribute("aria-pressed", "true");
   await pin.click();
   await expect(pin).toHaveAttribute("aria-pressed", "false");
-  await page.reload();
+  await page.getByRole("button", { name: "欢迎页" }).click();
   await enterLibrary(page);
   await expect(nav).toHaveAttribute("inert", "");
   await expect(pin).toHaveAttribute("aria-pressed", "false");
@@ -459,9 +492,12 @@ test("the left edge peeks without reflow and pinning survives reload", async ({ 
   await page.getByRole("button", { name: "组件库", exact: true }).click();
   await expect(pin).toHaveAttribute("aria-pressed", "true");
   await pin.click();
+  await page.getByRole("button", { name: "Agent", exact: true }).click();
+  await page.getByRole("button", { name: "组件库", exact: true }).click();
+  await expect(pin).toHaveAttribute("aria-pressed", "false");
   await page.reload();
   await expect(page.getByRole("heading", { name: "组件库" })).toBeVisible();
-  await expect(pin).toHaveAttribute("aria-pressed", "false");
+  await expect(pin).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "欢迎页" }).click();
   await expect(page.getByRole("heading", { name: /Personal Design Studio/i })).toBeVisible();
   await pin.click();
@@ -512,7 +548,7 @@ test("search never dismisses a collection draft and an unconfirmed style never r
   );
   await page.goto("/");
   await enterLibrary(page);
-  await expect(page.locator("#library-navigation")).toHaveAttribute("inert", "");
+  await expect(page.getByRole("navigation", { name: "素材分类" })).toBeVisible();
   await page.getByRole("button", { name: "收集素材" }).click();
   await page.getByRole("button", { name: "代码", exact: true }).click();
   const field = page.getByRole("textbox", { name: "HTML 源码" });
@@ -592,6 +628,13 @@ test("local tickets are released on leave and do not play before the dwell", asy
           metadata: { currentWindow: { label: "main" } },
           transformCallback: () => 1,
           async invoke(command: string, args: { session: string }) {
+            if (command === "sync_library" && !document.documentElement.dataset.sync) {
+              document.documentElement.dataset.sync = "pending";
+              await new Promise<void>((resolve) =>
+                window.addEventListener("finish-sync", () => resolve(), { once: true }),
+              );
+              document.documentElement.dataset.sync = "complete";
+            }
             if (command === "read_library")
               return {
                 items: [{
@@ -635,6 +678,9 @@ test("local tickets are released on leave and do not play before the dwell", asy
   await expect(page.locator("html")).toHaveAttribute("data-opens", "2");
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(card.frameLocator("iframe").getByText("Local draft")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-sync", "pending");
+  await page.evaluate(() => window.dispatchEvent(new Event("finish-sync")));
+  await expect(page.locator("html")).toHaveAttribute("data-sync", "complete");
   await expect(page.locator("html")).toHaveAttribute("data-opens", "2");
   await page.evaluate(() => {
     document.documentElement.dataset.nextVersion = "updated";

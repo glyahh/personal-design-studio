@@ -28,7 +28,7 @@
 
 - **原生透明边框 Windows 桌面壳** — 基于 Tauri 2 与 Windows DWM（`DWMWA_BORDER_COLOR` 透明边框 + Windows 11 原生圆角），融合 Windows 原生最小化/最大化/关闭按钮；底层禁用 WebView2 浏览器右键菜单、缩放、状态栏与网页快捷键，呈现纯粹桌面软件体验。
 - **Swiss Style × Creative Studio UI** — 暖白（`#F7F6F2`）、炭黑（`#171615`）、克制细线与低饱和砖红（`#B85648`）唯一强调色，搭配支持折叠与自由调宽的三栏创意工作室布局。
-- **欢迎页** 通过搜索或分类进入组件库。左栏默认展开，记住上次的固定选择。组件支持悬停预览和逐款复制。
+- **欢迎页** 通过搜索或分类进入组件库。每次启动后左栏默认展开，手动收起仅在本次使用期间生效。组件支持悬停预览和逐款复制。
 - **本地素材库** 将目录保存在 AppData 下的 SQLite 数据库，素材包按 SHA-256 存储。收集入口支持链接、图片、HTML、静态目录和 ZIP。
 - **迁移与同步** 首次读取已配置的 Notion 目录，按固定 GitHub 提交导入素材。云朵按钮可以重新导入、管理后台同步和处理冲突。
 - **独立 Agent 页** 支持离线直接编辑 HTML 和调色，也能通过已安装并登录的 Codex CLI、本机 Ollama 或 OpenAI API 制作组件。确认后另存，保留原件。
@@ -154,7 +154,7 @@ pnpm exec tauri build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
 | `GitHub 资产路径` | Rich text | 预览必填 | 格式为 `assets/<slug>`（仅限 `a-z`、`0-9`、`-`，最长 80 字符） |
 | `GitHub 提交 SHA` | Rich text | 预览必填 | 完整 40 位 Git Commit SHA |
 | `技术栈` | Multi-select | 选填 | 如 `React`、`Motion`、`Tailwind`、`WebGL` |
-| `标签` | Multi-select | 选填 | 自动汇总为左侧快捷筛选标签 |
+| `标签` | Multi-select | 选填 | 可用于搜索，不增加左栏分类 |
 | `授权` | Rich text | 选填 | 开源协议说明（如 `MIT`） |
 | `原始链接` | URL | 选填 | 上游出处或灵感来源链接 |
 | `个人评分` | Number | 选填 | 个人评分（支持排序） |

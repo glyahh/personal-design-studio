@@ -87,79 +87,94 @@ async function assertUnlistedFrameIsBlocked(browser) {
   }
 }
 
-const debuggerAddress = `127.0.0.1:${await reservePort()}`;
-const studioPage = /^https?:\/\/tauri\.localhost(?:\/|$)/;
-const bridgePort = await reservePort();
-const nativePort = await reservePort();
-const application = spawn(appPath, [], {
-  env: {
-    ...process.env,
-    TAURI_WEBVIEW_AUTOMATION: "true",
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${debuggerAddress.split(":")[1]}`,
-  },
-  stdio: "inherit",
-});
-let bridge;
-let session;
-try {
-  await waitForEndpoint(application, `http://${debuggerAddress}/json/list`, "Installed WebView2 app", (body) => {
-    const targets = JSON.parse(body);
-    return targets.some((target) => target.type === "page" && studioPage.test(target.url));
-  });
-  bridge = spawn("tauri-driver", ["--port", String(bridgePort), "--native-port", String(nativePort), "--native-driver", nativeDriverPath], { stdio: "inherit" });
-  await waitForEndpoint(bridge, `http://127.0.0.1:${nativePort}/status`, "Native Edge WebDriver", () => true);
-  await waitForEndpoint(bridge, `http://127.0.0.1:${bridgePort}/status`, "tauri-driver", () => true);
-  session = await remote({
-    hostname: "127.0.0.1",
-    port: bridgePort,
-    path: "/",
-    logLevel: "error",
-    connectionRetryTimeout: 20_000,
-    connectionRetryCount: 0,
-    capabilities: {
-      browserName: "webview2",
-      "ms:edgeOptions": { debuggerAddress },
-      "wdio:enforceWebDriverClassic": true,
+async function checkLaunch(collapseBeforeExit) {
+  const debuggerAddress = `127.0.0.1:${await reservePort()}`;
+  const studioPage = /^https?:\/\/tauri\.localhost(?:\/|$)/;
+  const bridgePort = await reservePort();
+  const nativePort = await reservePort();
+  const application = spawn(appPath, [], {
+    env: {
+      ...process.env,
+      TAURI_WEBVIEW_AUTOMATION: "true",
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${debuggerAddress.split(":")[1]}`,
     },
+    stdio: "inherit",
   });
-  const windowHandles = await session.getWindowHandles();
-  const visited = [];
-  let foundStudio = false;
-  for (const handle of windowHandles) {
-    await session.switchToWindow(handle);
-    const url = await session.getUrl();
-    visited.push(url === "about:blank" ? url : new URL(url).origin);
-    if (studioPage.test(url)) {
-      foundStudio = true;
-      break;
+  let bridge;
+  let session;
+  try {
+    await waitForEndpoint(application, `http://${debuggerAddress}/json/list`, "Installed WebView2 app", (body) => {
+      const targets = JSON.parse(body);
+      return targets.some((target) => target.type === "page" && studioPage.test(target.url));
+    });
+    bridge = spawn("tauri-driver", ["--port", String(bridgePort), "--native-port", String(nativePort), "--native-driver", nativeDriverPath], { stdio: "inherit" });
+    await waitForEndpoint(bridge, `http://127.0.0.1:${nativePort}/status`, "Native Edge WebDriver", () => true);
+    await waitForEndpoint(bridge, `http://127.0.0.1:${bridgePort}/status`, "tauri-driver", () => true);
+    session = await remote({
+      hostname: "127.0.0.1",
+      port: bridgePort,
+      path: "/",
+      logLevel: "error",
+      connectionRetryTimeout: 20_000,
+      connectionRetryCount: 0,
+      capabilities: {
+        browserName: "webview2",
+        "ms:edgeOptions": { debuggerAddress },
+        "wdio:enforceWebDriverClassic": true,
+      },
+    });
+    const windowHandles = await session.getWindowHandles();
+    const visited = [];
+    let foundStudio = false;
+    for (const handle of windowHandles) {
+      await session.switchToWindow(handle);
+      const url = await session.getUrl();
+      visited.push(url === "about:blank" ? url : new URL(url).origin);
+      if (studioPage.test(url)) {
+        foundStudio = true;
+        break;
+      }
+    }
+    assert.ok(foundStudio, `Edge WebDriver did not attach to the Studio page (${visited.join(", ")})`);
+    const welcome = await session.$(".studio-home h1");
+    await welcome.waitForDisplayed();
+    assert.equal((await welcome.getText()).replace(/\s+/g, " "), "Personal Design Studio");
+    await (await session.$('button[data-enter-gallery="true"]')).click();
+    const heading = await session.$(".studio-gallery h1");
+    await heading.waitForDisplayed();
+    assert.equal(await heading.getText(), "组件库");
+    const navigation = await session.$('[aria-controls="library-navigation"]');
+    assert.equal(await navigation.getAttribute("aria-pressed"), "true", "Sidebar must start pinned");
+    assert.equal(await navigation.getAttribute("aria-expanded"), "true", "Sidebar must start open");
+    if (process.env.STUDIO_EXPECT_CONNECTION_STATUS) {
+      const status = await session.$('[role="status"]');
+      await session.waitUntil(async () => (await status.getText()) === process.env.STUDIO_EXPECT_CONNECTION_STATUS);
+    }
+    if (collapseBeforeExit) {
+      await navigation.click();
+      await session.waitUntil(async () => (await navigation.getAttribute("aria-pressed")) === "false");
+      await (await session.$('button[aria-label="分类"]')).waitForDisplayed();
+      return;
+    }
+    if (screenshotPath) await session.saveScreenshot(screenshotPath);
+    assert.equal(await (await session.$('button[data-category="external"]')).isDisplayed(), true);
+    await (await session.$('button[data-category="external"]')).click();
+    assert.equal(await heading.getText(), "外部资源库");
+    await assertUnlistedFrameIsBlocked(session);
+  } finally {
+    try {
+      await session?.deleteSession();
+    } finally {
+      bridge?.kill();
+      if (application.exitCode === null && application.signalCode === null) {
+        await new Promise((resolve) => {
+          application.once("exit", resolve);
+          if (!application.kill()) resolve();
+        });
+      }
     }
   }
-  assert.ok(foundStudio, `Edge WebDriver did not attach to the Studio page (${visited.join(", ")})`);
-  const welcome = await session.$(".studio-home h1");
-  await welcome.waitForDisplayed();
-  assert.equal((await welcome.getText()).replace(/\s+/g, " "), "Personal Design Studio");
-  await (await session.$('button[data-enter-gallery="true"]')).click();
-  const heading = await session.$(".studio-gallery h1");
-  await heading.waitForDisplayed();
-  assert.equal(await heading.getText(), "组件库");
-  const navigation = await session.$('[aria-controls="library-navigation"]');
-  const openedForTest = await navigation.getAttribute("aria-pressed") !== "true";
-  if (openedForTest) await navigation.click();
-  if (process.env.STUDIO_EXPECT_CONNECTION_STATUS) {
-    const status = await session.$('[role="status"]');
-    await session.waitUntil(async () => (await status.getText()) === process.env.STUDIO_EXPECT_CONNECTION_STATUS);
-  }
-  if (screenshotPath) await session.saveScreenshot(screenshotPath);
-  assert.equal(await (await session.$('button[data-category="external"]')).isDisplayed(), true);
-  await (await session.$('button[data-category="external"]')).click();
-  assert.equal(await heading.getText(), "外部资源库");
-  if (openedForTest) await navigation.click();
-  await assertUnlistedFrameIsBlocked(session);
-} finally {
-  try {
-    await session?.deleteSession();
-  } finally {
-    bridge?.kill();
-    application.kill();
-  }
 }
+
+await checkLaunch(true);
+await checkLaunch(false);
