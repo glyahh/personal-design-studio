@@ -182,7 +182,7 @@ export function Status({ store, pending, perform, choose, local }: Props) {
           {Array.from({ length: 17 }, (_, i) => (
             <i key={i} />
           ))}
-          {phase === "running" && <Skyline />}
+          {(busy || done) && <Skyline key={view.epoch} completion={done ? view.seq : null} />}
         </div>
         <div className="endpoint cloud">
           {provider ? <Mark provider={provider} /> : <Cloud />}
