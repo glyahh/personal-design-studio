@@ -11,6 +11,11 @@ test("the app starts on welcome and enters the library with navigation pinned", 
   page.on("request", (request) => requests.push(request.url()));
   await page.goto("/");
   const sidebar = page.locator('[aria-controls="library-navigation"]');
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(247, 246, 242)");
+  await expect(page.locator(".studio-home h1")).toHaveCSS("color", "rgb(23, 22, 21)");
+  await expect(page.getByRole("button", { name: "进入", exact: true })).toHaveCSS(
+    "background-color", "rgb(184, 86, 72)",
+  );
   await expect(sidebar).toHaveAttribute("aria-expanded", "false");
   await expect(sidebar).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("#library-navigation")).toHaveCount(0);
@@ -28,9 +33,13 @@ test("the app starts on welcome and enters the library with navigation pinned", 
 });
 
 test("fresh launch ignores a legacy collapsed preference and never saves the new choice", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem("seeded")) {
+      localStorage.setItem("studio.pinned", "false");
+      sessionStorage.setItem("seeded", "true");
+    }
+  });
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("studio.pinned", "false"));
-  await page.reload();
   await enterLibrary(page);
   const pin = page.locator('[aria-controls="library-navigation"]');
   await expect(pin).toHaveAttribute("aria-pressed", "true");
@@ -378,6 +387,10 @@ test("hovering a collection style switches preview and copy together", async ({ 
   await expect(frosted).toHaveAttribute("aria-pressed", "true");
   await clear.press("Enter");
   await expect(modal.locator("iframe")).toHaveAttribute("src", "/preview-fixture/clear");
+  await modal.getByRole("button", { name: "复制此样式" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    '<div data-material="clear">sample</div>',
+  );
 });
 
 test("opens one interactive card, takes the latest style, and copies that style only", async ({
@@ -615,6 +628,13 @@ test("local tickets are released on leave and do not play before the dwell", asy
           metadata: { currentWindow: { label: "main" } },
           transformCallback: () => 1,
           async invoke(command: string, args: { session: string }) {
+            if (command === "sync_library" && !document.documentElement.dataset.sync) {
+              document.documentElement.dataset.sync = "pending";
+              await new Promise<void>((resolve) =>
+                window.addEventListener("finish-sync", () => resolve(), { once: true }),
+              );
+              document.documentElement.dataset.sync = "complete";
+            }
             if (command === "read_library")
               return {
                 items: [{
@@ -658,6 +678,9 @@ test("local tickets are released on leave and do not play before the dwell", asy
   await expect(page.locator("html")).toHaveAttribute("data-opens", "2");
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(card.frameLocator("iframe").getByText("Local draft")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-sync", "pending");
+  await page.evaluate(() => window.dispatchEvent(new Event("finish-sync")));
+  await expect(page.locator("html")).toHaveAttribute("data-sync", "complete");
   await expect(page.locator("html")).toHaveAttribute("data-opens", "2");
   await page.evaluate(() => {
     document.documentElement.dataset.nextVersion = "updated";

@@ -7,9 +7,23 @@ async function openAgent(page: Page) {
       __TAURI_INTERNALS__: {
         metadata: { currentWindow: { label: "main" } },
         transformCallback: () => 1,
-        async invoke(command: string, args: { key: string; value: string; files: Record<string, string> }) {
-          if (command === "read_library")
-            return { items: [], migrationDone: true, syncMode: "off", pinned: true };
+        async invoke(command: string, args: {
+          key: string; value: string; files: Record<string, string>; entry: { name: string };
+        }) {
+          if (command === "save_record") {
+            localStorage.setItem("saved", JSON.stringify([{ ...args.entry, revision: "saved" }]));
+          }
+          if (command === "read_library" || command === "save_record") {
+            return {
+              items: JSON.parse(localStorage.getItem("saved") ?? "[]"),
+              migrationDone: true,
+              syncMode: "off",
+            };
+          }
+          if (command === "generate_component") {
+            localStorage.setItem("sent", "true");
+            return "<html><body>Generated</body></html>";
+          }
           if (command === "read_setting") return localStorage.getItem(args.key);
           if (command === "save_setting") return localStorage.setItem(args.key, args.value);
           if (command === "load_custom_names") return {};
@@ -107,4 +121,31 @@ test("applied tone follows the preview through edits, history and reopening", as
   await apply.click();
   await expect(body).toHaveCSS("filter", "none");
   await expect(body.locator("p")).toHaveCSS("color", "rgb(0, 128, 128)");
+});
+
+test("only explicit approval sends a request or adds a draft to an empty library", async ({ page }) => {
+  await openAgent(page);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("组件库").click();
+  await expect(page.getByRole("heading", { name: "暂无素材" })).toBeVisible();
+  await expect(page.locator("article.asset-card")).toHaveCount(0);
+  await button("Agent").click();
+  await page.getByRole("textbox", { name: "制作要求" }).fill("生成测试按钮");
+  await button("生成草稿").click();
+  await expect(page.getByRole("dialog", { name: "确认发送" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  expect(await page.evaluate(() => localStorage.getItem("sent"))).toBeNull();
+  await button("生成草稿").click();
+  await button("同意发送并制作").click();
+  await expect(page.frameLocator('iframe[title="草稿预览"]').locator("body")).toHaveText("Generated");
+  await button("确认入库").click();
+  await page.keyboard.press("Escape");
+  await button("组件库").click();
+  await expect(page.getByRole("heading", { name: "暂无素材" })).toBeVisible();
+  await button("Agent").click();
+  await button("确认入库").click();
+  await page.getByLabel("组件名称").fill("确认的组件");
+  await button("另存到组件库").click();
+  await expect(page.locator("article.asset-card")).toHaveCount(1);
+  await expect(page.locator("article.asset-card h3")).toHaveText("确认的组件");
 });
