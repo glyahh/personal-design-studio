@@ -131,6 +131,7 @@ export function Status({ store, pending, perform, choose, local }: Props) {
   const [open, setOpen] = useState(false);
   const busy = phase === "checking" || phase === "running";
   const done = phase === "current" || phase === "folder";
+  const active = busy || done;
   const { icon: Icon, label, meta } = summary(view, local.length);
   const folder = provider === "folder";
   const destination = view.label.replace(/^(GitHub|OneDrive|Notion) · /, "");
@@ -178,11 +179,11 @@ export function Status({ store, pending, perform, choose, local }: Props) {
         <div className="endpoint">
           <Monitor />
         </div>
-        <div className="track" data-done={done}>
+        <div className="track" data-active={active}>
           {Array.from({ length: 17 }, (_, i) => (
             <i key={i} />
           ))}
-          {(busy || done) && <Skyline key={view.epoch} completion={done ? view.seq : null} />}
+          {active && <Skyline key={view.epoch} completion={done ? view.seq : null} />}
         </div>
         <div className="endpoint cloud">
           {provider ? <Mark provider={provider} /> : <Cloud />}

@@ -116,9 +116,8 @@
     background: #cac4b9;
     border-radius: 0.54px;
   }
-  & .track[data-done="true"] i {
-    background: #c49184;
-    transition: background-color 455ms cubic-bezier(0.33333, 0, 0.66667, 1) 55ms;
+  & .track[data-active="true"] i {
+    background: var(--brick);
   }
   & .track canvas {
     position: absolute;
