@@ -599,14 +599,16 @@ mod tests {
     }
 
     #[test]
-    fn navigation_starts_pinned_and_remembers_unpinning() {
+    fn legacy_pinned_setting_is_ignored_on_reopen() {
         let temp = tempfile::tempdir().unwrap();
         let open = || Library::open(temp.path().into()).unwrap();
         let library = open();
-        assert!(library.snapshot().unwrap().pinned);
         library.set("pinned", "false").unwrap();
         drop(library);
-        assert!(!open().snapshot().unwrap().pinned);
+        let reopened = open();
+        let snapshot = serde_json::to_value(reopened.snapshot().unwrap()).unwrap();
+        assert!(snapshot.get("pinned").is_none());
+        assert_eq!(reopened.setting("pinned").unwrap().as_deref(), Some("false"));
     }
 
     #[tokio::test]
@@ -620,11 +622,12 @@ mod tests {
         entry.version_key = Some(key.clone());
         original.save(entry.clone(), None, false, None).unwrap();
         original.save(entry.clone(), None, false, None).unwrap();
-        original.set("pinned", "true").unwrap();
+        original.set("sync", "off").unwrap();
         drop(original);
         let library = open();
-        assert_eq!(library.snapshot().unwrap().items.len(), 1);
-        assert!(library.snapshot().unwrap().pinned);
+        let snapshot = library.snapshot().unwrap();
+        assert_eq!(snapshot.items.len(), 1);
+        assert_eq!(snapshot.sync_mode, "off");
         let grant = library.grant(&id, &key).unwrap();
         let server = asset_preview::PreviewServer::default();
         server.mark_guard_ready();

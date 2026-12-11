@@ -143,8 +143,8 @@ try {
   await heading.waitForDisplayed();
   assert.equal(await heading.getText(), "组件库");
   const navigation = await session.$('[aria-controls="library-navigation"]');
-  const openedForTest = await navigation.getAttribute("aria-pressed") !== "true";
-  if (openedForTest) await navigation.click();
+  assert.equal(await navigation.getAttribute("aria-pressed"), "true", "Sidebar must start pinned");
+  assert.equal(await navigation.getAttribute("aria-expanded"), "true", "Sidebar must start open");
   if (process.env.STUDIO_EXPECT_CONNECTION_STATUS) {
     const status = await session.$('[role="status"]');
     await session.waitUntil(async () => (await status.getText()) === process.env.STUDIO_EXPECT_CONNECTION_STATUS);
@@ -153,7 +153,6 @@ try {
   assert.equal(await (await session.$('button[data-category="external"]')).isDisplayed(), true);
   await (await session.$('button[data-category="external"]')).click();
   assert.equal(await heading.getText(), "外部资源库");
-  if (openedForTest) await navigation.click();
   await assertUnlistedFrameIsBlocked(session);
 } finally {
   try {

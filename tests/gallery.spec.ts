@@ -27,6 +27,26 @@ test("the app starts on welcome and enters the library with navigation pinned", 
   expect(requests.every((url) => new URL(url).origin === new URL(page.url()).origin)).toBe(true);
 });
 
+test("fresh launch ignores a legacy collapsed preference and never saves the new choice", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => localStorage.setItem("studio.pinned", "false"));
+  await page.reload();
+  await enterLibrary(page);
+  const pin = page.locator('[aria-controls="library-navigation"]');
+  await expect(pin).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("navigation", { name: "素材分类" })).toBeVisible();
+  await pin.click();
+  await expect(page.getByRole("button", { name: "分类", exact: true })).toBeVisible();
+  await pin.click();
+  await expect(pin).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => localStorage.getItem("studio.pinned"))).toBe("false");
+  await pin.click();
+  await page.reload();
+  await enterLibrary(page);
+  await expect(pin).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("button", { name: "分类", exact: true })).toBeHidden();
+});
+
 test("direct Agent and library routes bypass welcome", async ({ page }) => {
   await page.goto("/#/agent");
   await expect(page.getByRole("heading", { name: "Agent" })).toBeVisible();
@@ -423,7 +443,7 @@ test("recovers the cached catalog and copies from the repository returned by the
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toContain("仓库：studio/current-assets");
 });
-test("the left edge peeks without reflow and pinning survives reload", async ({ page }) => {
+test("sidebar collapse lasts only for this session and peek never shifts the grid", async ({ page }) => {
   await page.goto("/");
   const nav = page.locator("#library-navigation");
   const pin = page.locator('[aria-controls="library-navigation"]');
@@ -433,7 +453,7 @@ test("the left edge peeks without reflow and pinning survives reload", async ({ 
   await expect(pin).toHaveAttribute("aria-pressed", "true");
   await pin.click();
   await expect(pin).toHaveAttribute("aria-pressed", "false");
-  await page.reload();
+  await page.getByRole("button", { name: "欢迎页" }).click();
   await enterLibrary(page);
   await expect(nav).toHaveAttribute("inert", "");
   await expect(pin).toHaveAttribute("aria-pressed", "false");
@@ -459,9 +479,12 @@ test("the left edge peeks without reflow and pinning survives reload", async ({ 
   await page.getByRole("button", { name: "组件库", exact: true }).click();
   await expect(pin).toHaveAttribute("aria-pressed", "true");
   await pin.click();
+  await page.getByRole("button", { name: "Agent", exact: true }).click();
+  await page.getByRole("button", { name: "组件库", exact: true }).click();
+  await expect(pin).toHaveAttribute("aria-pressed", "false");
   await page.reload();
   await expect(page.getByRole("heading", { name: "组件库" })).toBeVisible();
-  await expect(pin).toHaveAttribute("aria-pressed", "false");
+  await expect(pin).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "欢迎页" }).click();
   await expect(page.getByRole("heading", { name: /Personal Design Studio/i })).toBeVisible();
   await pin.click();
@@ -512,7 +535,7 @@ test("search never dismisses a collection draft and an unconfirmed style never r
   );
   await page.goto("/");
   await enterLibrary(page);
-  await expect(page.locator("#library-navigation")).toHaveAttribute("inert", "");
+  await expect(page.getByRole("navigation", { name: "素材分类" })).toBeVisible();
   await page.getByRole("button", { name: "收集素材" }).click();
   await page.getByRole("button", { name: "代码", exact: true }).click();
   const field = page.getByRole("textbox", { name: "HTML 源码" });
