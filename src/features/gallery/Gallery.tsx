@@ -310,9 +310,7 @@ export function Gallery() {
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
 
   const nav = useNavigation(
-    library?.pinned,
     homeMode || agent || lightbox || Boolean(panel || contextMenu || sourceView),
-    setToast,
   );
   const sidebarCollapsed = !nav.open;
   const [inspectorCollapsed, setInspectorCollapsed] = useState(true);

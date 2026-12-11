@@ -50,7 +50,6 @@ pub struct Snapshot {
     pub repository: Option<String>,
     pub migration_done: bool,
     pub has_legacy: bool,
-    pub pinned: bool,
     pub sync_mode: String,
     pub last_sync: Option<String>,
 }
@@ -170,7 +169,6 @@ impl Library {
             repository: self.repository.clone(),
             has_legacy: self.legacy,
             migration_done: self.setting("migration")?.as_deref() == Some("complete"),
-            pinned: self.setting("pinned")?.as_deref() != Some("false"),
             sync_mode: self.setting("sync")?.unwrap_or_else(|| "pull".into()),
             last_sync: self.setting("lastSync")?,
         })
@@ -399,10 +397,8 @@ pub async fn save_setting(
     value: String,
 ) -> Result<()> {
     trusted(&window)?;
-    if !matches!(
-        key.as_str(),
-        "pinned" | "sync" | "agent" | "draft" | "examples"
-    ) || value.len() > 8 * 1024 * 1024
+    if !matches!(key.as_str(), "sync" | "agent" | "draft" | "examples")
+        || value.len() > 8 * 1024 * 1024
     {
         return Err("设置无效".into());
     }
@@ -608,7 +604,10 @@ mod tests {
         let reopened = open();
         let snapshot = serde_json::to_value(reopened.snapshot().unwrap()).unwrap();
         assert!(snapshot.get("pinned").is_none());
-        assert_eq!(reopened.setting("pinned").unwrap().as_deref(), Some("false"));
+        assert_eq!(
+            reopened.setting("pinned").unwrap().as_deref(),
+            Some("false")
+        );
     }
 
     #[tokio::test]

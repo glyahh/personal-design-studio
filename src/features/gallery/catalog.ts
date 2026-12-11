@@ -76,19 +76,19 @@ export interface LibrarySnapshot {
   migrationDone: boolean;
   hasLegacy: boolean;
   repository: string | null;
-  pinned: boolean;
   syncMode: "off" | "pull" | "both";
   lastSync: string | null;
 }
 export type SaveItem = (item: CatalogItem, files?: Record<string, string>) => Promise<void>;
-export function setting(key: string, value: string) {
+type ReadableSetting = "agent" | "draft" | "examples";
+export function setting(key: ReadableSetting | "sync", value: string) {
   if (!isTauri()) {
     localStorage.setItem("studio." + key, value);
     return Promise.resolve();
   }
   return invoke<void>("save_setting", { key, value });
 }
-export function readSetting(key: string) {
+export function readSetting(key: ReadableSetting) {
   if (!isTauri()) return Promise.resolve(localStorage.getItem("studio." + key));
   return invoke<string | null>("read_setting", { key });
 }
