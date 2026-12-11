@@ -8,12 +8,12 @@ export function useNavigation(
   onError: (error: string) => void,
 ) {
   const [override, setOverride] = useState<boolean | undefined>(() =>
-    isTauri() ? undefined : localStorage.getItem("studio.pinned") === "true",
+    isTauri() ? undefined : localStorage.getItem("studio.pinned") !== "false",
   );
   const [peek, setPeek] = useState(false);
   const panel = useRef<HTMLElement>(null);
   const saves = useRef(Promise.resolve());
-  const pinned = override ?? initial ?? false;
+  const pinned = override ?? initial ?? true;
   useEffect(() => {
     if (pinned || blocked) {
       setPeek(false);
@@ -88,13 +88,13 @@ export function useNavigation(
       document.documentElement.removeEventListener("pointerleave", leave);
     };
   }, [blocked, peek, pinned]);
-  function toggle() {
-    const next = !pinned;
+  function setPinned(next: boolean) {
+    if (next === (override ?? initial)) return;
     setOverride(next);
     setPeek(false);
     saves.current = saves.current
       .then(() => setting("pinned", String(next)))
       .catch(() => onError("导航设置保存失败"));
   }
-  return { pin: pinned, open: pinned || (!blocked && peek), toggle, panel };
+  return { pin: pinned, open: pinned || (!blocked && peek), setPinned, panel };
 }

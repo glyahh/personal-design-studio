@@ -86,6 +86,7 @@ const categories = [
 ] as const;
 
 type Category = (typeof categories)[number];
+type StudioView = "home" | "library" | "agent";
 type ViewMode = "grid" | "split" | "list";
 type SortMode = "recent" | "name" | "rating";
 type TierFilter = "all" | "official" | "candidate";
@@ -101,6 +102,12 @@ const SPRING_BOUNCY = {
   damping: 26,
   mass: 0.7,
 };
+
+function viewFromHash(): StudioView {
+  if (location.hash === "#/agent") return "agent";
+  if (location.hash === "#/library") return "library";
+  return "home";
+}
 
 function belongsToCategory(item: CatalogItem, category: Category) {
   switch (category.id) {
@@ -166,7 +173,9 @@ export function Gallery() {
   const { catalog, library, refresh, save } = store;
   const [panel, setPanel] = useState<"sync" | "collect" | "filters" | "search" | null>(null);
   const [trash, setTrash] = useState(false);
-  const [agent, setAgent] = useState(location.hash === "#/agent");
+  const [view, setView] = useState(viewFromHash);
+  const homeMode = view === "home";
+  const agent = view === "agent";
   const [agentInput, setAgentInput] = useState<AgentInput>();
   const [lightbox, setLightbox] = useState(false);
   const [toast, setToast] = useState("");
@@ -182,7 +191,6 @@ export function Gallery() {
   }, [toast]);
   const { preview, reserve, play, stop: closePreview, stopIfCurrent } = usePreviewPlayback();
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [homeMode, setHomeMode] = useState(false);
   const [assetDetails, setAssetDetails] = useState<AssetDetails | null>(null);
   const [variantChoice, setVariantChoice] = useState<{ asset: AssetRef; id: string } | null>(null);
   const [detailsAttempt, setDetailsAttempt] = useState(0);
@@ -195,7 +203,6 @@ export function Gallery() {
   const hovered = useRef<HoverPreview | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeTag, setActiveTag] = useState<string | null>(null);
   const [techFilter, setTechFilter] = useState("all");
   const [tierFilter, setTierFilter] = useState<TierFilter>("all");
   const [sortMode, setSortMode] = useState<SortMode>("recent");
@@ -232,20 +239,30 @@ export function Gallery() {
     input.select();
   }, [renamingCardId]);
 
+  const handleSelectCategory = useCallback((next: Category, query = "") => {
+    setTrash(false);
+    setSearchQuery(query);
+    setPanel(query ? "search" : null);
+    setCategory(next);
+    setTechFilter("all");
+    setTierFilter("all");
+    setView("library");
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !document.querySelector("dialog[open]")) setPanel(null);
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         if (agent || document.querySelector("dialog[open]")) return;
-        if (homeMode) setHomeMode(false);
+        if (homeMode) handleSelectCategory(categories[0]);
         setPanel("search");
-        requestAnimationFrame(() => searchInputRef.current?.focus());
+        searchInputRef.current?.focus();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [homeMode, agent]);
+  }, [homeMode, agent, handleSelectCategory]);
 
   const getDisplayName = (item: CatalogItem) =>
     item.revision ? item.name : (customNames[item.id] ?? item.name);
@@ -322,19 +339,6 @@ export function Gallery() {
     return map;
   }, [activeItems]);
 
-  const collections = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const item of activeItems) {
-      if (item.kind === "外部资源库") continue;
-      for (const tag of item.tags) {
-        counts.set(tag, (counts.get(tag) ?? 0) + 1);
-      }
-    }
-    return [...counts.entries()]
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "zh-CN"))
-      .slice(0, 8);
-  }, [activeItems]);
-
   const categoryItems = useMemo(
     () => activeItems.filter((item) => belongsToCategory(item, category)),
     [activeItems, category],
@@ -352,7 +356,6 @@ export function Gallery() {
     const keyword = searchQuery.trim().toLowerCase();
     return categoryItems
       .filter((item) => {
-        if (activeTag && !item.tags.includes(activeTag)) return false;
         if (techFilter !== "all" && !item.technology.includes(techFilter)) {
           return false;
         }
@@ -382,7 +385,7 @@ export function Gallery() {
         }
         return compareRecentlyEdited(a, b);
       });
-  }, [categoryItems, searchQuery, activeTag, techFilter, tierFilter, sortMode, customNames]);
+  }, [categoryItems, searchQuery, techFilter, tierFilter, sortMode, customNames]);
 
   useEffect(() => {
     if (filteredItems.length === 0) {
@@ -479,7 +482,6 @@ export function Gallery() {
     category,
     contextMenu,
     searchQuery,
-    activeTag,
     techFilter,
     tierFilter,
     sortMode,
@@ -606,25 +608,9 @@ export function Gallery() {
       ? syncDate.toLocaleString("zh-CN", { dateStyle: "short", timeStyle: "short" })
       : null;
 
-  const handleSelectCategory = (next: Category) => {
-    setTrash(false);
-    setSearchQuery("");
-    setPanel(null);
-    setCategory(next);
-    setActiveTag(null);
-    setTechFilter("all");
-    setTierFilter("all");
-    setHomeMode(false);
-  };
-
   const handleEnterFromHome = (categoryId: string, initialQuery?: string) => {
     const found = categories.find((entry) => entry.id === categoryId) ?? categories[0];
-    setCategory(found);
-    setActiveTag(null);
-    setTechFilter("all");
-    setTierFilter("all");
-    if (typeof initialQuery === "string") setSearchQuery(initialQuery);
-    setHomeMode(false);
+    handleSelectCategory(found, initialQuery);
   };
 
   const handleSelectCard = (item: CatalogItem) => {
@@ -687,10 +673,7 @@ export function Gallery() {
   );
 
   const hasFilters =
-    searchQuery.trim().length > 0 ||
-    activeTag !== null ||
-    techFilter !== "all" ||
-    tierFilter !== "all";
+    searchQuery.trim().length > 0 || techFilter !== "all" || tierFilter !== "all";
 
   const tierOptions = [
     { value: "all", label: "全部状态" },
@@ -727,9 +710,10 @@ export function Gallery() {
       cancelHover();
       setPanel(null);
       setContextMenu(null);
-      setHomeMode(false);
-      if (location.hash !== "#/agent") setAgentInput(undefined);
-      setAgent(location.hash === "#/agent");
+      const next = viewFromHash();
+      if (next !== "agent") setAgentInput(undefined);
+      if (next === "home") setTrash(false);
+      setView(next);
     }
     window.addEventListener("hashchange", navigate);
     return () => window.removeEventListener("hashchange", navigate);
@@ -833,16 +817,22 @@ export function Gallery() {
         canRefresh={catalog.kind !== "local" && !library?.migrationDone}
         refreshing={catalog.kind === "loading"}
         onToggleSidebar={() => {
-          if (homeMode) setHomeMode(false);
-          nav.toggle();
+          if (homeMode) handleSelectCategory(categories[0]);
+          nav.setPinned(homeMode || !nav.pin);
         }}
         onToggleInspector={() => {
-          if (homeMode) setHomeMode(false);
+          if (homeMode) handleSelectCategory(categories[0]);
           setInspectorCollapsed((value) => !value);
         }}
         onToggleHome={() => {
-          if (!homeMode) closePreview();
-          setHomeMode((value) => !value);
+          if (homeMode) {
+            handleSelectCategory(categories[0]);
+            return;
+          }
+          exitPreview();
+          setPanel(null);
+          setTrash(false);
+          setView("home");
         }}
         onRefresh={refresh}
       />
@@ -891,7 +881,7 @@ export function Gallery() {
               >
                 <nav className="studio-nav" aria-label="素材分类">
                   {categories.map((entry) => {
-                    const active = entry.id === category.id && activeTag === null;
+                    const active = !trash && entry.id === category.id;
                     const count = categoryCounts.get(entry.id) ?? 0;
                     return (
                       <motion.button
@@ -925,29 +915,6 @@ export function Gallery() {
                     );
                   })}
                 </nav>
-
-                {collections.length > 0 && (
-                  <section className="studio-collections" aria-label="标签">
-                    <div className="studio-collections-list">
-                      {collections.map(([tag, count]) => (
-                        <motion.button
-                          key={tag}
-                          type="button"
-                          className={cn("studio-collection-item", activeTag === tag && "is-active")}
-                          whileTap={{ scale: 0.98 }}
-                          transition={SPRING_BOUNCY}
-                          onClick={() => setActiveTag((current) => (current === tag ? null : tag))}
-                        >
-                          <Folder size={14} strokeWidth={1.65} aria-hidden="true" />
-                          <span className="studio-collection-name">{tag}</span>
-                          <span className="studio-nav-count" aria-hidden="true">
-                            {count}
-                          </span>
-                        </motion.button>
-                      ))}
-                    </div>
-                  </section>
-                )}
 
                 {catalog.kind === "local" && !library && (
                   <div className="studio-sidebar-footer">
@@ -992,10 +959,7 @@ export function Gallery() {
                       aria-label="搜索"
                       title="搜索 Ctrl K"
                       aria-pressed={panel === "search"}
-                      onClick={() => {
-                        setPanel(panel === "search" ? null : "search");
-                        requestAnimationFrame(() => searchInputRef.current?.focus());
-                      }}
+                      onClick={() => setPanel(panel === "search" ? null : "search")}
                     >
                       <Search />
                     </button>
@@ -1046,6 +1010,7 @@ export function Gallery() {
                           <Search size={14} strokeWidth={1.7} aria-hidden="true" />
                           <input
                             ref={searchInputRef}
+                            autoFocus
                             type="search"
                             value={searchQuery}
                             onChange={(event) => setSearchQuery(event.target.value)}
@@ -1114,26 +1079,12 @@ export function Gallery() {
                             />
                           )}
 
-                          {activeTag && (
-                            <motion.button
-                              type="button"
-                              className="filter-active-chip"
-                              whileTap={{ scale: 0.95 }}
-                              transition={SPRING_BOUNCY}
-                              onClick={() => setActiveTag(null)}
-                            >
-                              <span>{activeTag}</span>
-                              <X size={12} strokeWidth={1.8} aria-hidden="true" />
-                            </motion.button>
-                          )}
-
                           {hasFilters && (
                             <button
                               type="button"
                               className="filter-reset-btn"
                               onClick={() => {
                                 setSearchQuery("");
-                                setActiveTag(null);
                                 setTechFilter("all");
                                 setTierFilter("all");
                               }}
@@ -1179,7 +1130,6 @@ export function Gallery() {
                               className="studio-btn-outline"
                               onClick={() => {
                                 setSearchQuery("");
-                                setActiveTag(null);
                                 setTechFilter("all");
                                 setTierFilter("all");
                               }}
