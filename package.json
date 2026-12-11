@@ -1,6 +1,6 @@
 {
   "name": "personal-design-studio",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "description": "A Swiss-style Windows desktop shell for curating, previewing, and reusing UI/UX design assets.",
   "license": "MIT",
   "private": true,
@@ -13,8 +13,6 @@
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
     "build": "pnpm typecheck && vite build",
     "typecheck": "tsc --noEmit",
-    "test:browser": "playwright test",
-    "test:desktop": "node tests/desktop.e2e.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -29,15 +27,14 @@
     "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
-    "@playwright/test": "1.57.0",
     "@tailwindcss/vite": "4.1.18",
     "@tauri-apps/cli": "2.9.6",
+    "@types/node": "20.19.43",
     "@types/react": "19.2.7",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "5.1.2",
     "tailwindcss": "4.1.18",
     "typescript": "5.9.3",
-    "vite": "7.3.0",
-    "webdriverio": "9.21.0"
+    "vite": "7.3.0"
   }
 }

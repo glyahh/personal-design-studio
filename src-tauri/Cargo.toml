@@ -1,6 +1,6 @@
 [package]
 name = "personal-design-studio"
-version = "0.2.4"
+version = "0.3.0"
 description = "A Swiss-style Windows desktop shell for curating, previewing, and reusing UI/UX design assets."
 license = "MIT"
 edition = "2021"
@@ -10,13 +10,16 @@ publish = false
 tauri-build = { version = "=2.5.3", features = [] }
 
 [dependencies]
+zip = { version = "=6.0.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+rfd = { version = "=0.15.4", default-features = false }
+url = "2.5"
 axum = { version = "=0.8.8", default-features = false, features = ["http1", "tokio"] }
 base64 = "=0.22.1"
 chrono = { version = "=0.4.45", features = ["serde"] }
 futures-util = { version = "=0.3.34", default-features = false, features = ["std"] }
 httpdate = "=1.0.3"
 keyring = { version = "=3.6.3", default-features = false, features = ["windows-native"] }
-reqwest = { version = "=0.12.28", default-features = false, features = ["json", "rustls-tls-native-roots"] }
+reqwest = { version = "=0.12.28", default-features = false, features = ["json", "multipart", "rustls-tls-native-roots"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"

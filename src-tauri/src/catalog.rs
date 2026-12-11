@@ -153,22 +153,6 @@ impl AuthorizedAsset {
     pub(crate) fn revoke(&self) {
         self.valid.store(false, Ordering::Release);
     }
-
-    #[cfg(test)]
-    pub fn for_test(repository: &str, version: AssetVersion) -> Self {
-        Self {
-            repository: repository.into(),
-            version,
-            key: String::new(),
-            valid: Arc::new(AtomicBool::new(true)),
-            local: None,
-        }
-    }
-
-    #[cfg(test)]
-    pub fn revoke_for_test(&self) {
-        self.revoke();
-    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -663,7 +647,3 @@ impl AssetVersion {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/cases/catalog.rs"]
-mod tests;

@@ -13,10 +13,10 @@ mod asset_preview;
 mod authoring;
 mod catalog;
 mod config;
-mod github_sync;
 mod library;
 mod notion;
 mod preview_manifest;
+mod sync;
 mod windows_preview;
 
 #[derive(Default)]
@@ -241,8 +241,14 @@ fn main() -> tauri::Result<()> {
             library::save_setting,
             library::read_setting,
             library::migrate_catalog,
-            github_sync::sync_library,
-            github_sync::resolve_conflict,
+            sync::sync_library,
+            sync::resolve_conflict,
+            sync::read_sync,
+            sync::cancel_sync_connection,
+            sync::connect_sync,
+            sync::confirm_sync,
+            sync::set_sync_enabled,
+            sync::sync_online,
             authoring::generate_component,
             authoring::save_model_key,
             authoring::cancel_generation,
@@ -308,6 +314,7 @@ fn main() -> tauri::Result<()> {
                     .build()?;
             #[cfg(target_os = "windows")]
             apply_windows_transparent_border(&window);
+            sync::start(window.clone());
             let previews = Arc::clone(&app.state::<Studio>().previews);
             window.with_webview(move |webview| {
                 let _ = windows_preview::install(webview, previews);

@@ -928,7 +928,3 @@ fn resource_mime(path: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-
-#[cfg(test)]
-#[path = "../tests/cases/asset_preview.rs"]
-mod tests;

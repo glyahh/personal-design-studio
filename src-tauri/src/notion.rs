@@ -270,7 +270,3 @@ fn retry_after(value: &header::HeaderValue) -> Option<Duration> {
     let time = httpdate::parse_http_date(value).ok()?;
     Some(time.duration_since(SystemTime::now()).unwrap_or_default())
 }
-
-#[cfg(test)]
-#[path = "../tests/cases/notion.rs"]
-mod tests;

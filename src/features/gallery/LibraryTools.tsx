@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Archive, CodeXml, FileUp, Folder, Link2, RefreshCw, X } from "lucide-react";
-import { invoke } from "@tauri-apps/api/core";
-import { message, setting, type CatalogItem, type SaveItem, type useCatalog } from "./catalog";
+import { Archive, CodeXml, FileUp, Folder, Link2, X } from "lucide-react";
+import { message, type SaveItem } from "./catalog";
 import { freshItem, importFiles, packHtml } from "./packages";
 
 export function Sheet({
@@ -153,90 +152,6 @@ export function Collect({
           {busy ? "正在保存…" : mode === "link" ? "保存参考" : "保存到组件库"}
         </button>
       </form>
-    </Sheet>
-  );
-}
-export function SyncPanel({
-  store,
-  close,
-}: {
-  store: ReturnType<typeof useCatalog>;
-  close: () => void;
-}) {
-  const { library, sync, notice, syncing, reload, migrate } = store;
-  const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
-  async function perform(action: () => Promise<unknown>) {
-    setPending(true);
-    setError("");
-    try {
-      await action();
-      await reload();
-    } catch (e) {
-      setError(message(e));
-    } finally {
-      setPending(false);
-    }
-  }
-  const resolve = (item: CatalogItem, local: boolean) =>
-    perform(async () => {
-      await invoke("resolve_conflict", { id: item.id, local });
-      await sync();
-    });
-  return (
-    <Sheet title="同步与导入" close={close}>
-      <div className="settings-body">
-        <p>{library?.repository || "未配置 GitHub 素材仓库"}</p>
-        <label>
-          后台同步
-          <select
-            disabled={pending || !library?.repository}
-            value={library?.syncMode || "off"}
-            onChange={(e) => void perform(() => setting("sync", e.target.value))}
-          >
-            <option value="off">关闭</option>
-            <option value="pull">只拉取</option>
-            <option value="both">双向同步已加入的素材</option>
-          </select>
-        </label>
-        <p>
-          {library?.lastSync
-            ? "上次同步 " + new Date(library.lastSync).toLocaleString()
-            : "尚未同步"}{" "}
-          · {library?.items.filter((x) => x.dirty).length || 0} 项待同步
-        </p>
-        <div className="tool-row">
-          <button
-            className="studio-btn-primary"
-            disabled={pending || syncing || !library?.repository || library.syncMode === "off"}
-            onClick={() => void perform(sync)}
-          >
-            <RefreshCw size={14} />
-            {syncing ? "正在同步…" : "立即同步"}
-          </button>
-          <button
-            className="studio-btn-outline"
-            disabled={pending || !library?.hasLegacy}
-            onClick={() => void perform(migrate)}
-          >
-            从 Notion 导入
-          </button>
-        </div>
-        {(notice || error) && <p role="alert">{error || notice}</p>}
-        {library?.items
-          .filter((i) => i.conflict)
-          .map((item) => (
-            <div className="tool-row" key={item.id}>
-              <span>{item.name} · 冲突</span>
-              <button disabled={pending} onClick={() => void resolve(item, true)}>
-                保留本地
-              </button>
-              <button disabled={pending} onClick={() => void resolve(item, false)}>
-                使用远端
-              </button>
-            </div>
-          ))}
-      </div>
     </Sheet>
   );
 }

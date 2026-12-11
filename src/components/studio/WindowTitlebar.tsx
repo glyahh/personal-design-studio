@@ -3,6 +3,10 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   ArrowLeft,
   Cloud,
+  CloudCheck,
+  CloudOff,
+  FolderCheck,
+  CloudAlert,
   House,
   PanelLeft,
   PanelRight,
@@ -11,6 +15,7 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useState } from "react";
+import type { SyncView } from "@/features/gallery/sync/state";
 import { cn } from "@/lib/utils";
 
 interface WindowTitlebarProps {
@@ -20,6 +25,8 @@ interface WindowTitlebarProps {
   onAgent: () => void;
   onSync: () => void;
   pending: boolean;
+  syncOpen: boolean;
+  syncPhase: SyncView["phase"];
   inspectorCollapsed: boolean;
   homeMode: boolean;
   canRefresh: boolean;
@@ -44,6 +51,8 @@ export function WindowTitlebar({
   onAgent,
   onSync,
   pending,
+  syncOpen,
+  syncPhase,
   inspectorCollapsed,
   homeMode,
   canRefresh,
@@ -53,6 +62,16 @@ export function WindowTitlebar({
   onToggleHome,
   onRefresh,
 }: WindowTitlebarProps) {
+  const syncing = syncPhase === "checking" || syncPhase === "running";
+  const SyncIcon = {
+    off: Cloud,
+    checking: RefreshCw,
+    running: RefreshCw,
+    current: CloudCheck,
+    folder: FolderCheck,
+    offline: CloudOff,
+    attention: CloudAlert,
+  }[syncPhase];
   const [maximized, setMaximized] = useState(false);
   const inLibrary = !homeMode && !agent;
   const sidebarPinned = inLibrary && pinned;
@@ -155,12 +174,17 @@ export function WindowTitlebar({
 
       <div className="studio-titlebar-right">
         <button
-          className={cn("titlebar-tool-btn", pending && "is-active")}
+          className={cn(
+            "titlebar-tool-btn",
+            (syncOpen || pending || syncPhase === "attention") && "is-active",
+          )}
+          aria-expanded={syncOpen}
+          aria-haspopup="dialog"
           aria-label="同步设置"
           title="同步设置"
           onClick={onSync}
         >
-          <Cloud size={16} />
+          <SyncIcon size={16} className={syncing ? "sync-spin" : undefined} />
         </button>
         <button className="studio-agent-link" onClick={onAgent}>
           {agent ? (
