@@ -377,23 +377,16 @@ pub(crate) async fn connect_sync(
     let lib = &*library;
     lib.sync.cancel()?;
     let mut cancel = lib.sync.connection.subscribe();
-    let cfg = crate::config::load();
-    if input.client_id.trim().is_empty() {
-        input.client_id = match input.provider.as_str() {
-            "github" => std::env::var("STUDIO_GITHUB_CLIENT_ID")
-                .ok()
-                .or(cfg.github_client_id),
-            "onedrive" => std::env::var("STUDIO_ONEDRIVE_CLIENT_ID")
-                .ok()
-                .or(cfg.onedrive_client_id),
-            _ => None,
-        }
-        .unwrap_or_default()
+    if input.provider == "onedrive" && input.client_id.trim().is_empty() {
+        input.client_id = std::env::var("STUDIO_ONEDRIVE_CLIENT_ID")
+            .ok()
+            .or_else(|| crate::config::load().onedrive_client_id)
+            .unwrap_or_default();
     }
     let connect = async {
         match input.provider.as_str() {
             "folder" => folder::connect(&input, &lib.root).await,
-            "github" => github::connect(&input, &window).await,
+            "github" => github::connect(&input).await,
             "onedrive" => onedrive::connect(&input, &window).await,
             "notion" => notion::connect(&input, &window).await,
             _ => Err("请选择同步位置".into()),
