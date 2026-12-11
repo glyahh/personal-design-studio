@@ -179,7 +179,11 @@ export function Status({ store, pending, perform, choose, local }: Props) {
         <div className="endpoint">
           <Monitor />
         </div>
-        <div className="track" key={done ? `${view.epoch}:${view.seq}` : "active"} data-done={done}>
+        <div
+          className="track"
+          key={done ? `${view.epoch}:${view.seq}` : "active"}
+          data-wave={busy || done}
+        >
           {Array.from({ length: dotCount }, (_, i) => (
             <i
               key={i}

@@ -572,7 +572,7 @@
   & .track em {
     animation: sync-pass 1160ms linear infinite;
   }
-  & .track[data-done="true"] i {
+  & .track[data-wave="true"] i {
     animation: sync-wave 2800ms ease-in-out infinite;
   }
   & .tick {
