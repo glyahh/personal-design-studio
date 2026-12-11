@@ -572,6 +572,9 @@
   & .track em {
     animation: sync-pass 1160ms linear infinite;
   }
+  & .track[data-done="true"] i {
+    animation: sync-wave 2800ms ease-in-out infinite;
+  }
   & .tick {
     animation: sync-enter 260ms var(--ease-swiss);
   }
@@ -729,6 +732,14 @@
   from {
     opacity: 0.26;
     transform: translateX(11px);
+  }
+}
+@keyframes sync-wave {
+  0%, 22%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  11% {
+    transform: translateY(-4px) scale(1.6);
   }
 }
 @keyframes sync-pass {
