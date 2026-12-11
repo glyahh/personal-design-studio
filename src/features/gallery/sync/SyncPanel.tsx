@@ -1,6 +1,5 @@
 import { reportFailure } from "@/components/studio/FailureNotice";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import {
   ArrowLeft,
   ArrowRight,
@@ -17,13 +16,11 @@ import { services, type Plan, type Provider, type SyncView } from "./state";
 import { Mark, Status, Thumbnail } from "./Status";
 import "./sync.css";
 
-type Setup = {
-  kind: "setup";
-  provider: Exclude<Provider, "folder">;
-  manual: boolean;
-  location: string;
-  clientId: string;
-};
+type Setup = { kind: "setup"; location: string } & (
+  | { provider: "onedrive"; clientId: string }
+  | { provider: "github" }
+  | { provider: "notion"; manual: boolean }
+);
 type Source = Setup | { kind: "choose" };
 type Pane =
   | Source
@@ -32,7 +29,6 @@ type Pane =
   | { kind: "access"; provider: Provider; source: Source }
   | { kind: "confirm"; plan: Plan; source: Source };
 
-type DeviceLogin = { url: string; code: string };
 const providers = ["onedrive", "notion", "github", "folder"] as const;
 const setupTitle = { onedrive: "选择文件夹", notion: "选择页面", github: "选择私有仓库" };
 
@@ -49,7 +45,6 @@ export function SyncPanel({
   } = store;
   const [pane, setPane] = useState<Pane>({ kind: "status" });
   const [pending, setPending] = useState(false);
-  const [device, setDevice] = useState<DeviceLogin>();
   const dialog = useRef<HTMLDialogElement>(null);
   const connection = useRef<AbortController | null>(null);
   const previousHeight = useRef(0);
@@ -84,7 +79,6 @@ export function SyncPanel({
   function change(next: Pane) {
     connection.current?.abort();
     connection.current = null;
-    setDevice(undefined);
     setPane(next);
   }
   function back() {
@@ -137,20 +131,13 @@ export function SyncPanel({
       },
       { once: true },
     );
-    let unlisten: (() => void) | undefined;
     try {
-      if (provider === "github") {
-        unlisten = await listen<DeviceLogin>("sync-auth", (event) => {
-          if (!signal.aborted) setDevice(event.payload);
-        });
-        if (signal.aborted) return;
-      }
       const plan = await invoke<Plan>("connect_sync", {
         input: {
           provider,
           secret,
           location: source.kind === "setup" ? source.location : "",
-          clientId: source.kind === "setup" ? source.clientId : "",
+          ...(source.kind === "setup" && source.provider === "onedrive" ? { clientId: source.clientId } : {}),
         },
       });
       if (!signal.aborted) setPane({ kind: "confirm", source, plan });
@@ -159,8 +146,6 @@ export function SyncPanel({
       connection.current = null;
       change(source);
       reportFailure("连接失败", e);
-    } finally {
-      unlisten?.();
     }
   }
 
@@ -169,13 +154,13 @@ export function SyncPanel({
       void connect({ kind: "choose" });
       return;
     }
-    change({
-      kind: "setup",
-      provider,
-      manual,
-      clientId: "",
-      location: provider === "github" ? (library?.repository ?? "") : "",
-    });
+    if (provider === "github") {
+      change({ kind: "setup", provider, location: library?.repository ?? "" });
+    } else if (provider === "notion") {
+      change({ kind: "setup", provider, location: "", manual });
+    } else {
+      change({ kind: "setup", provider, location: "", clientId: "" });
+    }
   }
   function heading(title: string) {
     return (
@@ -231,7 +216,7 @@ export function SyncPanel({
                         <Check />
                         当前
                       </>
-                    ) : id === "folder" || id === "notion" ? (
+                    ) : id !== "onedrive" ? (
                       <ChevronRight />
                     ) : (
                       <ArrowUpRight />
@@ -261,7 +246,8 @@ export function SyncPanel({
           </>
         );
       case "setup": {
-        const { provider, manual } = pane;
+        const { provider } = pane;
+        const manual = provider === "notion" && pane.manual;
         const notion = provider === "notion";
         const github = provider === "github";
         return (
@@ -275,7 +261,9 @@ export function SyncPanel({
                 const fields = new FormData(event.currentTarget);
                 const value = (name: string) => String(fields.get(name) ?? "").trim();
                 void connect(
-                  { ...pane, location: value("location"), clientId: value("clientId") },
+                  pane.provider === "onedrive"
+                    ? { ...pane, location: value("location"), clientId: value("clientId") }
+                    : { ...pane, location: value("location") },
                   value("secret"),
                 );
               }}
@@ -305,7 +293,7 @@ export function SyncPanel({
                   spellCheck={false}
                 />
               </label>
-              {!notion && (
+              {pane.provider === "onedrive" && (
                 <label>
                   应用客户端 ID（已配置可留空）
                   <input name="clientId" defaultValue={pane.clientId} spellCheck={false} />
@@ -313,7 +301,7 @@ export function SyncPanel({
               )}
               {(manual || github) && (
                 <label>
-                  {notion ? "内部集成密钥" : "个人访问令牌（可选）"}
+                  {notion ? "内部集成密钥" : "个人访问令牌"}
                   <input
                     type="password"
                     name="secret"
@@ -363,11 +351,6 @@ export function SyncPanel({
                   : "正在连接 " + services[pane.provider]}
                 …
               </span>
-              {device && (
-                <div className="device">
-                  {device.url} <code>{device.code}</code>
-                </div>
-              )}
             </div>
           </>
         );

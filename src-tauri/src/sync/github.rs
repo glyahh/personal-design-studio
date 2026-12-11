@@ -14,14 +14,9 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use reqwest::{header, Client, RequestBuilder, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::time::Duration;
-use tauri::Emitter;
-use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 const API: &str = "https://api.github.com";
-const OAUTH: &str = "https://github.com/login";
-const DEVICE: &str = "https://github.com/login/device";
 const ACCESS: &str = "请检查 GitHub 授权和私有素材仓库的 Contents 权限";
 const AUTH: &str = "GitHub 授权失效，请重新连接";
 const STORAGE: &str = "studio-library/v2";
@@ -29,124 +24,17 @@ const STORAGE: &str = "studio-library/v2";
 #[derive(Serialize, Deserialize)]
 struct Token {
     access: String,
-    refresh: Option<String>,
-    expires: Option<i64>,
 }
 
-impl Token {
-    fn manual(access: String) -> Self {
-        Self {
-            access,
-            refresh: None,
-            expires: None,
-        }
+fn saved_token(config: &Value, saved: &[u8]) -> Result<String> {
+    // Device grants and personal tokens used the same vault format before 0.3.2.
+    if config.get("clientId").is_some() {
+        return Err("请使用 GitHub 个人访问令牌重新连接".into());
     }
-
-    fn from_reply(reply: &Value) -> Result<Self> {
-        Ok(Self {
-            access: string(reply, "access_token").map_err(|_| AUTH)?.into(),
-            refresh: reply["refresh_token"].as_str().map(str::to_owned),
-            expires: reply["expires_in"]
-                .as_i64()
-                .map(|n| chrono::Utc::now().timestamp().saturating_add(n)),
-        })
-    }
-
-    fn store(&self, target: &Target) -> Result<()> {
-        vault(target)?
-            .set_secret(&serde_json::to_vec(self).map_err(|_| KEYCHAIN)?)
-            .map_err(|_| KEYCHAIN.into())
-    }
-}
-
-async fn oauth(client: &Client, url: &str, fields: &[(&str, &str)]) -> Result<Value> {
-    json(
-        client
-            .post(url)
-            .header(header::ACCEPT, "application/json")
-            .form(fields)
-            .send()
-            .await
-            .map_err(|_| NETWORK)?,
-        AUTH,
-    )
-    .await
-}
-
-async fn login(client: &Client, id: &str, window: &tauri::WebviewWindow) -> Result<Token> {
-    let reply = oauth(
-        client,
-        &format!("{OAUTH}/device/code"),
-        &[("client_id", id)],
-    )
-    .await?;
-    let code =
-        string(&reply, "user_code").map_err(|_| "请检查 GitHub App 客户端 ID 和设备授权设置")?;
-    let device = string(&reply, "device_code")?;
-    if reply["verification_uri"] != DEVICE {
+    let token: Token = serde_json::from_slice(saved).map_err(|_| KEYCHAIN)?;
+    if token.access.trim().is_empty() {
         return Err(AUTH.into());
     }
-    window
-        .emit("sync-auth", json!({"url":DEVICE,"code":code}))
-        .map_err(|_| AUTH)?;
-    super::open_url(DEVICE)?;
-    let mut interval = reply["interval"].as_u64().unwrap_or(5).clamp(1, 900);
-    let lifetime = reply["expires_in"].as_u64().unwrap_or(900).min(900);
-    timeout(Duration::from_secs(lifetime), async {
-        loop {
-            sleep(Duration::from_secs(interval)).await;
-            let value = oauth(
-                client,
-                &format!("{OAUTH}/oauth/access_token"),
-                &[
-                    ("client_id", id),
-                    ("device_code", device),
-                    ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-                ],
-            )
-            .await?;
-            match value["error"].as_str() {
-                Some("authorization_pending") => continue,
-                Some("slow_down") => {
-                    interval = value["interval"]
-                        .as_u64()
-                        .unwrap_or_default()
-                        .max(interval + 5)
-                        .min(900)
-                }
-                Some("access_denied") => return Err("已取消 GitHub 授权".into()),
-                Some(_) => return Err(AUTH.into()),
-                None => return Token::from_reply(&value),
-            }
-        }
-    })
-    .await
-    .map_err(|_| "GitHub 设备码已过期，请重新连接")?
-}
-
-async fn access(client: &Client, target: &Target) -> Result<String> {
-    static ROTATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _guard = ROTATION.lock().await;
-    let saved = vault(target)?.get_secret().map_err(|_| KEYCHAIN)?;
-    let token: Token = serde_json::from_slice(&saved).map_err(|_| KEYCHAIN)?;
-    if token
-        .expires
-        .is_none_or(|t| t > chrono::Utc::now().timestamp() + 90)
-    {
-        return Ok(token.access);
-    }
-    let reply = oauth(
-        client,
-        &format!("{OAUTH}/oauth/access_token"),
-        &[
-            ("client_id", string(&target.config, "clientId")?),
-            ("grant_type", "refresh_token"),
-            ("refresh_token", token.refresh.as_deref().ok_or(AUTH)?),
-        ],
-    )
-    .await?;
-    let token = Token::from_reply(&reply)?;
-    token.store(target)?;
     Ok(token.access)
 }
 
@@ -196,50 +84,7 @@ impl Repo {
         Ok(info)
     }
 
-    async fn app_access(&self, owner: u64, repo: u64) -> Result<()> {
-        for page in 1..=100 {
-            let response = self
-                .request(&format!("/user/installations?per_page=100&page={page}"))
-                .send()
-                .await
-                .map_err(|_| NETWORK)?;
-            let data = json(response, ACCESS).await?;
-            let installs = data["installations"].as_array().ok_or(INVALID)?;
-            for install in installs.iter().filter(|item| {
-                item["account"]["id"] == owner
-                    && item["permissions"]["contents"] == "write"
-                    && item["suspended_at"].is_null()
-            }) {
-                let id = install["id"].as_u64().ok_or(INVALID)?;
-                for n in 1..=100 {
-                    let reply = self
-                        .request(&format!(
-                            "/user/installations/{id}/repositories?per_page=100&page={n}"
-                        ))
-                        .send()
-                        .await
-                        .map_err(|_| NETWORK)?;
-                    let items = json(reply, ACCESS).await?;
-                    let repos = items["repositories"].as_array().ok_or(INVALID)?;
-                    if repos
-                        .iter()
-                        .any(|r| r["id"] == repo && r["private"] == true)
-                    {
-                        return Ok(());
-                    }
-                    if repos.len() < 100 {
-                        break;
-                    }
-                }
-            }
-            if installs.len() < 100 {
-                break;
-            }
-        }
-        Err("请将 GitHub App 安装到所选私有仓库，并授予 Contents 读写权限".into())
-    }
-
-    async fn target(&self, app: bool) -> Result<Target> {
+    async fn target(&self) -> Result<Target> {
         let user = json(
             self.request("/user").send().await.map_err(|_| NETWORK)?,
             ACCESS,
@@ -252,10 +97,6 @@ impl Repo {
         if info["permissions"]["push"] == false {
             return Err(ACCESS.into());
         }
-        if app {
-            self.app_access(info["owner"]["id"].as_u64().ok_or(INVALID)?, id)
-                .await?;
-        }
         Ok(Target {
             provider: "github".into(),
             label: format!("GitHub · {}", self.name),
@@ -266,7 +107,8 @@ impl Repo {
 
     async fn checked(target: &Target) -> Result<Self> {
         let client = drive::client()?;
-        let token = access(&client, target).await?;
+        let saved = vault(target)?.get_secret().map_err(|_| KEYCHAIN)?;
+        let token = saved_token(&target.config, &saved)?;
         let repo = Self::new(client, string(&target.config, "name")?, token)?;
         repo.validate(target).await?;
         Ok(repo)
@@ -417,7 +259,7 @@ fn sha(object: &Value) -> Result<&str> {
     Ok(hash)
 }
 
-pub(super) async fn connect(input: &Input, window: &tauri::WebviewWindow) -> Result<Target> {
+pub(super) async fn connect(input: &Input) -> Result<Target> {
     let name = if input.location.trim().is_empty() {
         crate::config::load()
             .assets_repository()
@@ -426,22 +268,15 @@ pub(super) async fn connect(input: &Input, window: &tauri::WebviewWindow) -> Res
         input.location.trim().into()
     };
     let client = drive::client()?;
-    let id = input.client_id.trim();
-    let app = input.secret.trim().is_empty() && !id.is_empty();
-    let token = if app {
-        login(&client, id, window).await?
-    } else if input.secret.trim().is_empty() {
-        Token::manual(credential().map_err(|_| "请填写 GitHub App 客户端 ID 或访问令牌")?)
-    } else {
-        Token::manual(input.secret.trim().to_owned())
+    let access = match input.secret.trim() {
+        "" => credential().map_err(|_| "请填写 GitHub 个人访问令牌")?,
+        token => token.to_owned(),
     };
-    let repo = Repo::new(client, &name, token.access.clone())?;
-    let mut target = repo.target(app).await?;
+    let repo = Repo::new(client, &name, access)?;
+    let mut target = repo.target().await?;
     target.config["credential"] = Uuid::new_v4().to_string().into();
-    if app {
-        target.config["clientId"] = id.into();
-    }
-    token.store(&target)?;
+    let saved = serde_json::to_vec(&Token { access: repo.token }).map_err(|_| KEYCHAIN)?;
+    vault(&target)?.set_secret(&saved).map_err(|_| KEYCHAIN)?;
     Ok(target)
 }
 

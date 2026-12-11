@@ -14,7 +14,6 @@ pub struct StudioConfig {
     pub notion_data_source_id: Option<String>,
     #[serde(default)]
     pub assets_repository: Option<String>,
-    pub github_client_id: Option<String>,
     pub onedrive_client_id: Option<String>,
 }
 

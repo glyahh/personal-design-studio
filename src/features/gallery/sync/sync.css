@@ -664,15 +664,6 @@
     width: 100%;
     color: var(--ink);
   }
-  & .device {
-    user-select: text;
-    overflow-wrap: anywhere;
-    text-align: center;
-  }
-  & .device code {
-    display: block;
-    font-weight: 600;
-  }
   & .ico:focus:not(:focus-visible),
   & button:focus:not(:focus-visible) {
     outline: none;
