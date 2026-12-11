@@ -9,7 +9,7 @@ process.env.NO_PROXY = [process.env.NO_PROXY, "127.0.0.1"].filter(Boolean).join(
 
 export default defineConfig({
   testDir: "./tests",
-  testMatch: "**/gallery.spec.ts",
+  testMatch: "**/*.spec.ts",
   use: { baseURL },
   webServer: {
     command: `pnpm exec vite preview --host 127.0.0.1 --port ${port} --strictPort`,

@@ -1,21 +1,41 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-test("the app starts in the library and preserves optional welcome and category navigation", async ({
-  page,
-}) => {
+async function enterLibrary(page: Page) {
+  await expect(page.getByRole("heading", { name: /Personal Design Studio/i })).toBeVisible();
+  await page.locator('button[data-enter-gallery="true"]').click();
+  await expect(page.getByRole("heading", { name: "组件库" })).toBeVisible();
+}
+
+test("the app starts on welcome and enters the library with navigation pinned", async ({ page }) => {
   const requests: string[] = [];
   page.on("request", (request) => requests.push(request.url()));
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "组件库" })).toBeVisible();
-  await page.getByRole("button", { name: "欢迎页" }).click();
-  await expect(page.getByRole("heading", { name: /Personal Design Studio/i })).toBeVisible();
-  await page.locator('button[data-enter-gallery="true"]').click();
-  await page.getByRole("button", { name: "固定左侧导航" }).click();
+  const sidebar = page.locator('[aria-controls="library-navigation"]');
+  await expect(sidebar).toHaveAttribute("aria-expanded", "false");
+  await expect(sidebar).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("#library-navigation")).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "分类入口" }).getByRole("button")).toHaveCount(8);
+  await enterLibrary(page);
+  await expect(sidebar).toHaveAttribute("aria-expanded", "true");
+  await expect(sidebar).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("未连接云端", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "暂无素材" })).toBeVisible();
   await page.getByRole("button", { name: "外部资源库", exact: true }).click();
   await expect(page.getByRole("heading", { name: "外部资源库", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "欢迎页" }).click();
+  await expect(page.getByRole("heading", { name: /Personal Design Studio/i })).toBeVisible();
   expect(requests.every((url) => new URL(url).origin === new URL(page.url()).origin)).toBe(true);
+});
+
+test("direct Agent and library routes bypass welcome", async ({ page }) => {
+  await page.goto("/#/agent");
+  await expect(page.getByRole("heading", { name: "Agent" })).toBeVisible();
+  await expect(page.locator("#library-navigation")).toHaveCount(0);
+  await page.goto("/#/library");
+  await expect(page.getByRole("heading", { name: "组件库" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "素材分类" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "组件库" })).toBeVisible();
 });
 
 const glass = {
@@ -23,7 +43,7 @@ const glass = {
   name: "玻璃材质",
   kind: "组件",
   status: "已验证",
-  tags: ["材质"],
+  tags: ["材质", "半透明"],
   technology: ["CSS"],
   rating: null,
   favorite: false,
@@ -40,6 +60,7 @@ const mountains = {
   id: "mountains",
   name: "像素山脉",
   kind: "动效",
+  tags: ["像素风"],
   versionKey: "pinned-mountains",
   lastEdited: "2026-11-30T00:00:00Z",
 };
@@ -48,6 +69,7 @@ const clouds = {
   ...glass,
   id: "clouds",
   name: "云朵",
+  tags: ["天空"],
   versionKey: "pinned-clouds",
   lastEdited: "2026-11-29T00:00:00Z",
 };
@@ -55,6 +77,7 @@ const clouds = {
 async function mockDesktop(
   page: Page,
   scenario: "preview" | "cached" | "hover" | "slow-hover" | "startup",
+  route: "/" | "/#/library" = "/",
 ) {
   await page.addInitScript(
     ({ glass, mountains, clouds, scenario }) => {
@@ -164,9 +187,20 @@ async function mockDesktop(
       </script>`,
     });
   });
-  await page.goto("/");
-  await expect(page.getByRole("heading", { name: "组件库" })).toBeVisible();
+  await page.goto(route);
+  if (route === "/") {
+    await expect(page.getByRole("heading", { name: /Personal Design Studio/i })).toBeVisible();
+  }
 }
+
+test("tagged assets never add secondary navigation buttons", async ({ page }) => {
+  await mockDesktop(page, "startup", "/#/library");
+  const sidebar = page.locator("#library-navigation");
+  const pin = page.locator('[aria-controls="library-navigation"]');
+  if (await pin.getAttribute("aria-pressed") === "false") await pin.click();
+  await expect(page.locator("article.asset-card")).toHaveCount(3);
+  await expect(sidebar.getByRole("button")).toHaveCount(8);
+});
 
 async function centerOf(locator: Locator) {
   const box = await locator.boundingBox();
@@ -174,10 +208,45 @@ async function centerOf(locator: Locator) {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
+test("welcome search matches tags and category entry clears old searches and trash", async ({ page }) => {
+  await mockDesktop(page, "hover");
+  const allCount = page.locator('[data-home-category="all"] .studio-home-tile-count');
+  const search = page.getByRole("searchbox", { name: "搜索素材" });
+  await expect(allCount).toHaveText("2");
+  await search.fill(" 半透明 ");
+  await search.press("Enter");
+  const sidebar = page.locator("#library-navigation");
+  await expect(sidebar.getByRole("button")).toHaveCount(8);
+  await expect(sidebar.locator(".studio-nav-label")).toHaveText([
+    "全部素材", "动效", "组件", "页面", "设计系统", "视觉特效", "收藏", "外部资源库",
+  ]);
+  await expect(sidebar.locator('[data-category="all"] .studio-nav-count')).toHaveText("2");
+  await expect(search).toHaveValue("半透明");
+  const cards = page.locator("article.asset-card");
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText("玻璃材质");
+  await page.getByRole("button", { name: "欢迎页" }).click();
+  await page.locator('[data-home-category="motion"]').click();
+  await expect(page.getByRole("heading", { name: "动效", exact: true })).toBeVisible();
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText("像素山脉");
+  await page.getByRole("button", { name: "废纸篓", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "废纸篓" })).toBeVisible();
+  await page.getByRole("button", { name: "欢迎页" }).click();
+  await expect(allCount).toHaveText("2");
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("heading", { name: "组件库" })).toBeVisible();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("");
+  await expect(cards).toHaveCount(2);
+});
+
 test("the authorized catalog prepares only the first two cards on launch", async ({ page }) => {
   await mockDesktop(page, "startup");
   const root = page.locator("html");
-  await expect(page.getByRole("heading", { name: "组件库" })).toBeVisible();
+  await expect(root).toHaveAttribute("data-prepared-previews", "glass mountains");
+  await expect(root).not.toHaveAttribute("data-opened-previews");
+  await enterLibrary(page);
   await expect(root).toHaveAttribute("data-prepared-previews", "glass mountains");
   await expect(root).not.toHaveAttribute("data-opened-previews");
 
@@ -191,6 +260,7 @@ test("hover plays only the card under the mouse and click makes that frame inter
   page,
 }) => {
   await mockDesktop(page, "hover");
+  await enterLibrary(page);
   const firstCard = page.locator("article.asset-card", { hasText: glass.name });
   const secondCard = page.locator("article.asset-card", { hasText: mountains.name });
   const root = page.locator("html");
@@ -239,6 +309,7 @@ test("hover plays only the card under the mouse and click makes that frame inter
 
 test("filtering cancels a hover while its preview is opening", async ({ page }) => {
   await mockDesktop(page, "slow-hover");
+  await enterLibrary(page);
   const secondCard = page.locator("article.asset-card", { hasText: mountains.name });
   const root = page.locator("html");
   await secondCard.hover();
@@ -255,6 +326,7 @@ test("reduced motion keeps the cover visible and still allows keyboard preview",
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mockDesktop(page, "hover");
+  await enterLibrary(page);
   const secondCard = page.locator("article.asset-card", { hasText: mountains.name });
   await secondCard.hover();
   await page.waitForTimeout(1200);
@@ -267,6 +339,7 @@ test("reduced motion keeps the cover visible and still allows keyboard preview",
 test("hovering a collection style switches preview and copy together", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await mockDesktop(page, "preview");
+  await enterLibrary(page);
   await page.locator(".asset-card-media").first().click();
   const modal = page.getByRole("dialog", { name: "组件详情" });
   const clear = modal.getByRole("button", { name: "Clear", exact: true });
@@ -293,6 +366,7 @@ test("opens one interactive card, takes the latest style, and copies that style 
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await mockDesktop(page, "preview");
+  await enterLibrary(page);
   const card = page.locator("article.asset-card", { hasText: "玻璃材质" });
   await card.getByRole("button", { name: "试用" }).click();
   const cardFrame = card.frameLocator("iframe");
@@ -330,6 +404,7 @@ test("recovers the cached catalog and copies from the repository returned by the
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await mockDesktop(page, "cached");
+  await enterLibrary(page);
   const card = page.locator("article.asset-card", { hasText: "玻璃材质" });
   await expect(page.getByText("无法连接 Notion", { exact: true })).toBeVisible();
   await expect(page.getByText(/上次同步/)).toBeVisible();
@@ -353,6 +428,15 @@ test("the left edge peeks without reflow and pinning survives reload", async ({ 
   const nav = page.locator("#library-navigation");
   const pin = page.locator('[aria-controls="library-navigation"]');
   const grid = page.locator(".studio-gallery");
+  await pin.click();
+  await expect(page.getByRole("navigation", { name: "素材分类" })).toBeVisible();
+  await expect(pin).toHaveAttribute("aria-pressed", "true");
+  await pin.click();
+  await expect(pin).toHaveAttribute("aria-pressed", "false");
+  await page.reload();
+  await enterLibrary(page);
+  await expect(nav).toHaveAttribute("inert", "");
+  await expect(pin).toHaveAttribute("aria-pressed", "false");
   const initial = await grid.boundingBox();
   await page.mouse.move(1, 130);
   await page.mouse.move(450, 135);
@@ -367,6 +451,7 @@ test("the left edge peeks without reflow and pinning survives reload", async ({ 
   await pin.click();
   await expect(pin).toHaveAttribute("aria-pressed", "true");
   await page.reload();
+  await enterLibrary(page);
   await expect(pin).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Agent", exact: true }).click();
   await expect(nav).toHaveCount(0);
@@ -375,7 +460,13 @@ test("the left edge peeks without reflow and pinning survives reload", async ({ 
   await expect(pin).toHaveAttribute("aria-pressed", "true");
   await pin.click();
   await page.reload();
+  await expect(page.getByRole("heading", { name: "组件库" })).toBeVisible();
   await expect(pin).toHaveAttribute("aria-pressed", "false");
+  await page.getByRole("button", { name: "欢迎页" }).click();
+  await expect(page.getByRole("heading", { name: /Personal Design Studio/i })).toBeVisible();
+  await pin.click();
+  await expect(page.getByRole("navigation", { name: "素材分类" })).toBeVisible();
+  await expect(pin).toHaveAttribute("aria-pressed", "true");
 });
 test("search never dismisses a collection draft and an unconfirmed style never replaces an Agent draft", async ({
   page,
@@ -420,6 +511,8 @@ test("search never dismisses a collection draft and an unconfirmed style never r
     { glass },
   );
   await page.goto("/");
+  await enterLibrary(page);
+  await expect(page.locator("#library-navigation")).toHaveAttribute("inert", "");
   await page.getByRole("button", { name: "收集素材" }).click();
   await page.getByRole("button", { name: "代码", exact: true }).click();
   const field = page.getByRole("textbox", { name: "HTML 源码" });
@@ -477,6 +570,7 @@ test("collection rejects missing files and copying embeds CSS assets relative to
     { glass },
   );
   await page.goto("/");
+  await enterLibrary(page);
   await page.locator("article").getByRole("button", { name: "复制", exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
@@ -530,6 +624,7 @@ test("local tickets are released on leave and do not play before the dwell", asy
     route.fulfill({ contentType: "text/html", body: "<p>Local draft</p>" }),
   );
   await page.goto("/");
+  await enterLibrary(page);
   const card = page.locator("article.asset-card");
   await card.hover();
   await expect(page.locator("html")).toHaveAttribute("data-opens", "1");

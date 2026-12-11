@@ -37,6 +37,13 @@ function listTargets(port) {
 
 function readInteraction(socket) {
   const expression = `(() => {
+    if (!globalThis.__studioEnteredLibrary) {
+      const enter = document.querySelector('button[data-enter-gallery="true"]');
+      if (!enter) return false;
+      globalThis.__studioEnteredLibrary = true;
+      enter.click();
+      return false;
+    }
     const button = document.querySelector('button[data-category="external"]');
     if (!button) return false;
     const nav = document.querySelector('[aria-controls="library-navigation"]');
@@ -109,7 +116,7 @@ const report = {
   samplesMs: measurements,
   medianMs: (sorted[4] + sorted[5]) / 2,
   p95Ms: sorted[Math.ceil(sorted.length * 0.95) - 1],
-  method: 'New application process to a changed React heading after a category click, including loopback CDP observation. No credentials or cloud assets loaded.',
+  method: 'New application process to a changed React heading after entering from welcome and clicking a sidebar category, including loopback CDP observation. No credentials or cloud assets loaded.',
   idle,
 };
 await writeFile(output, `${JSON.stringify(report, null, 2)}\n`);

@@ -28,7 +28,7 @@
 
 - **Borderless Native Windows Shell** — Custom frameless window powered by Tauri 2 and Windows DWM (`DWMWA_BORDER_COLOR` transparent border + Windows 11 native rounded corners), seamless native window controls, and hardened WebView2 settings that eliminate browser context menus, zoom, and status bars.
 - **Swiss Style × Creative Studio UI** — Warm off-white (`#F7F6F2`), charcoal ink (`#171615`), disciplined hairline borders, and muted brick red (`#B85648`) as the single accent color across a collapsible three-pane workspace.
-- **Library on launch** Hover to preview, copy individual variants, and pin the left navigation. The home icon opens the WebGL welcome screen.
+- **Welcome screen** Search or choose a category to open the library. The sidebar starts open and remembers your choice. Hover over a component to preview it and copy individual variants.
 - **Local storage** SQLite holds the catalog in AppData. SHA-256 identifies each immutable package. Import links, images, HTML, static folders, or ZIP files.
 - **Migration and sync** A configured Notion catalog supplies the initial pinned GitHub revisions. Use the cloud button to retry migration, manage background sync, and resolve conflicts.
 - **Agent workspace** Edit HTML and adjust colors offline, or use an installed and signed-in Codex CLI, local Ollama, or the OpenAI API. Confirm a draft to save it as a new component.

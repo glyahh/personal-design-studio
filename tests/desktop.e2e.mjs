@@ -135,7 +135,11 @@ try {
     }
   }
   assert.ok(foundStudio, `Edge WebDriver did not attach to the Studio page (${visited.join(", ")})`);
-  const heading = await session.$("h1");
+  const welcome = await session.$(".studio-home h1");
+  await welcome.waitForDisplayed();
+  assert.equal((await welcome.getText()).replace(/\s+/g, " "), "Personal Design Studio");
+  await (await session.$('button[data-enter-gallery="true"]')).click();
+  const heading = await session.$(".studio-gallery h1");
   await heading.waitForDisplayed();
   assert.equal(await heading.getText(), "组件库");
   const navigation = await session.$('[aria-controls="library-navigation"]');

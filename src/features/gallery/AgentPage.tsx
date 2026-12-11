@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -67,19 +67,80 @@ function unwrapDraft(text: string | null): Draft {
     throw new Error("草稿读取失败");
   return obj;
 }
-function adjust(html: string, hue: number, saturation: number, brightness: number) {
-  const style =
-    "<style data-studio-adjust>body{filter:hue-rotate(" +
-    hue +
-    "deg) saturate(" +
-    saturation +
-    "%) brightness(" +
-    brightness +
-    "%)}</style>";
-  const clean = html.replace(/<style data-studio-adjust>[\s\S]*?<\/style>/gi, "");
-  return /<\/head>/i.test(clean)
-    ? clean.replace(/<\/head>/i, () => style + "</head>")
-    : clean + style;
+
+type Tone = [hue: number, saturation: number, brightness: number];
+const neutralTone: Tone = [0, 100, 100];
+const toneFields = [
+  { label: "色相", min: -180, unit: "°" },
+  { label: "饱和度", min: 20, unit: "%" },
+  { label: "亮度", min: 20, unit: "%" },
+];
+const toneStyle =
+  /<style\s+data-studio-adjust(?:=""|='')?\s*>\s*body\s*\{\s*filter\s*:\s*hue-rotate\((-?\d+)deg\)\s+saturate\((\d+)%\)\s+brightness\((\d+)%\)\s*;?\s*\}\s*<\/style>/gi;
+
+function splitTone(html: string) {
+  let applied = neutralTone;
+  const source = html.replace(toneStyle, (style, hue, saturation, brightness) => {
+    const values: Tone = [Number(hue), Number(saturation), Number(brightness)];
+    if (values.some((value, i) => value < toneFields[i].min || value > 180)) return style;
+    applied = values;
+    return "";
+  });
+  return { source, applied };
+}
+
+function adjust(source: string, [hue, saturation, brightness]: Tone) {
+  const style = `<style data-studio-adjust>body{filter:hue-rotate(${hue}deg) saturate(${saturation}%) brightness(${brightness}%)}</style>`;
+  return /<\/head>/i.test(source)
+    ? source.replace(/<\/head>/i, (end) => style + end)
+    : source + style;
+}
+
+function ToneControls({
+  html,
+  disabled,
+  onApply,
+}: {
+  html: string;
+  disabled: boolean;
+  onApply: (source: string, tone: Tone) => void;
+}) {
+  const { source, applied } = useMemo(() => splitTone(html), [html]);
+  const [tone, setTone] = useState(applied);
+  function apply() {
+    if (tone.every((value, i) => value === neutralTone[i])) {
+      if (source !== html) onApply(source, tone);
+    } else if (tone.some((value, i) => value !== applied[i])) {
+      onApply(adjust(source, tone), tone);
+    }
+  }
+  return (
+    <div className="sliders">
+      {toneFields.map(({ label, min, unit }, i) => (
+        <label key={label}>
+          {label}
+          <input
+            type="range"
+            min={min}
+            max={180}
+            value={tone[i]}
+            onChange={(e) => {
+              const next: Tone = [...tone];
+              next[i] = e.target.valueAsNumber;
+              setTone(next);
+            }}
+          />
+          <output>
+            {tone[i]}
+            {unit}
+          </output>
+        </label>
+      ))}
+      <button className="studio-btn-outline" disabled={disabled} onClick={apply}>
+        应用微调
+      </button>
+    </div>
+  );
 }
 
 let pendingPreview = Promise.resolve();
@@ -150,7 +211,6 @@ export function AgentPage({
   const [saving, setSaving] = useState(false);
   const [working, setWorking] = useState(false);
   const [showRef, setShowRef] = useState(true);
-  const [adjustments, setAdjustments] = useState([0, 100, 100]);
   const [html, setHtml] = useState("");
   const [selected, setSelected] = useState<CatalogItem>();
   const [variants, setVariants] = useState<AssetVariant[]>([]);
@@ -181,18 +241,16 @@ export function AgentPage({
     setCaptured(undefined);
     setReview("");
     setPanel(undefined);
-    setAdjustments([0, 100, 100]);
   }
-  function append(source: string, brief: string) {
+  function append(source: string, brief: string, nextBrief = "") {
     const version = { html: source, brief, id: crypto.randomUUID() };
     const history = [...draft.versions, version].slice(-10);
     setIndex(history.length - 1);
-    patch({ versions: history, brief: "" });
+    patch({ versions: history, brief: nextBrief });
     setError("");
     setStatus("");
     setReview("");
     setPanel(undefined);
-    setAdjustments([0, 100, 100]);
   }
   async function choose(item: CatalogItem, variant?: AssetVariant) {
     const current = ++selection.current;
@@ -502,7 +560,7 @@ export function AgentPage({
                   void attach(referenceFromFile(first));
                 }
               }}
-              placeholder={draft.mode === "new" ? "想做一个什么组件？" : "想调整哪一处？"}
+              placeholder={draft.mode === "new" ? "制作要求" : "调整要求"}
             />
             <div className="tool-row">
               <input
@@ -585,40 +643,14 @@ export function AgentPage({
             </button>
           </div>
           {active && (
-            <div className="sliders">
-              {["色相", "饱和度", "亮度"].map((label, i) => (
-                <label key={label}>
-                  {label}
-                  <input
-                    type="range"
-                    min={i ? 20 : -180}
-                    max={i ? 180 : 180}
-                    value={adjustments[i]}
-                    onChange={(e) =>
-                      setAdjustments(
-                        adjustments.map((n, j) => (j === i ? Number(e.target.value) : n)),
-                      )
-                    }
-                  />
-                  <output>
-                    {adjustments[i]}
-                    {i ? "%" : "°"}
-                  </output>
-                </label>
-              ))}
-              <button
-                className="studio-btn-outline"
-                disabled={controlsDisabled}
-                onClick={() =>
-                  append(
-                    adjust(active.html, adjustments[0], adjustments[1], adjustments[2]),
-                    "色相、饱和度与亮度 " + adjustments.join(" / "),
-                  )
-                }
-              >
-                应用微调
-              </button>
-            </div>
+            <ToneControls
+              key={active.id}
+              html={active.html}
+              disabled={controlsDisabled}
+              onApply={(source, tone) =>
+                append(source, "色相、饱和度与亮度 " + tone.join(" / "), draft.brief)
+              }
+            />
           )}
           {captured && captured.id === active?.id && (
             <label className="check-label">
@@ -799,7 +831,7 @@ export function AgentPage({
                   onChange={(e) =>
                     editSettings({ ...settings, [settings.provider]: e.target.value })
                   }
-                  placeholder={settings.provider === "codex" ? "沿用 CLI 默认模型" : "模型名称"}
+                  placeholder={settings.provider === "codex" ? "CLI 默认模型" : "模型名称"}
                   required={settings.provider !== "codex"}
                 />
               </label>
@@ -821,14 +853,11 @@ export function AgentPage({
                   <input
                     type="password"
                     autoComplete="off"
-                    placeholder="留空沿用系统凭据"
+                    placeholder="沿用系统凭据"
                     value={secret}
                     onChange={(e) => setSecret(e.target.value)}
                   />
                 </label>
-              )}
-              {settings.provider === "codex" && (
-                <p>使用已安装的 Codex CLI 和本机登录状态。请求会发送到模型服务。</p>
               )}
               <button className="studio-btn-primary">保存设置</button>
             </form>
@@ -932,7 +961,7 @@ export function AgentPage({
                         {item.name}
                       </button>
                     ))}
-              {!items.some((i) => i.revision) && <p>请先在组件库收集素材。</p>}
+              {!items.some((i) => i.revision) && <p>暂无可微调组件</p>}
             </div>
           )}
           {panel === "examples" && (
@@ -952,15 +981,13 @@ export function AgentPage({
                 }
               }}
             >
-              <label>
-                每行一条，最多八条
-                <textarea
-                  name="preferences"
-                  rows={6}
-                  maxLength={6000}
-                  defaultValue={examples.join("\n")}
-                />
-              </label>
+              <textarea
+                name="preferences"
+                aria-label="制作偏好"
+                rows={6}
+                maxLength={6000}
+                defaultValue={examples.join("\n")}
+              />
               <button className="studio-btn-primary">保存偏好</button>
             </form>
           )}
@@ -978,11 +1005,7 @@ export function AgentPage({
               </label>
               <label>
                 对照记录
-                <textarea
-                  value={review}
-                  onChange={(e) => setReview(e.target.value)}
-                  placeholder="记录差异或需要保留的细节"
-                />
+                <textarea value={review} onChange={(e) => setReview(e.target.value)} />
               </label>
               <label className="check-label">
                 <input type="checkbox" name="checked" /> 已确认与参考一致，并验证复制结果

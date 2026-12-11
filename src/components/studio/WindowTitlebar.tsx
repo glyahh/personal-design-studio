@@ -54,6 +54,9 @@ export function WindowTitlebar({
   onRefresh,
 }: WindowTitlebarProps) {
   const [maximized, setMaximized] = useState(false);
+  const inLibrary = !homeMode && !agent;
+  const sidebarPinned = inLibrary && pinned;
+  const sidebarLabel = sidebarPinned ? "取消固定左侧导航" : "固定左侧导航";
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -116,16 +119,16 @@ export function WindowTitlebar({
         <motion.button
           hidden={agent}
           type="button"
-          className={cn("titlebar-tool-btn", pinned && "is-active")}
+          className={cn("titlebar-tool-btn", sidebarPinned && "is-active")}
           whileHover={{ scale: 1.08 }}
           whileTap={{ scale: 0.9 }}
           transition={ICON_SPRING}
           onClick={onToggleSidebar}
           aria-controls="library-navigation"
-          aria-pressed={pinned}
-          aria-expanded={!sidebarCollapsed}
-          aria-label={pinned ? "取消固定左侧导航" : "固定左侧导航"}
-          title={pinned ? "取消固定左侧导航" : "固定左侧导航"}
+          aria-pressed={sidebarPinned}
+          aria-expanded={inLibrary && !sidebarCollapsed}
+          aria-label={sidebarLabel}
+          title={sidebarLabel}
         >
           <PanelLeft size={15} strokeWidth={1.65} aria-hidden="true" />
         </motion.button>
