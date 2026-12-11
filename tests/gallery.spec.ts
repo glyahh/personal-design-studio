@@ -1,12 +1,16 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-test("the app opens at the welcome screen, enters the gallery, and navigates categories", async ({ page }) => {
+test("the app starts in the library and preserves optional welcome and category navigation", async ({
+  page,
+}) => {
   const requests: string[] = [];
   page.on("request", (request) => requests.push(request.url()));
   await page.goto("/");
+  await expect(page.getByRole("heading", { name: "组件库" })).toBeVisible();
+  await page.getByRole("button", { name: "欢迎页" }).click();
   await expect(page.getByRole("heading", { name: /Personal Design Studio/i })).toBeVisible();
   await page.locator('button[data-enter-gallery="true"]').click();
-  await expect(page.getByRole("heading", { name: "全部素材", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "固定左侧导航" }).click();
   await expect(page.getByText("未连接云端", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "暂无素材" })).toBeVisible();
   await page.getByRole("button", { name: "外部资源库", exact: true }).click();
@@ -48,79 +52,93 @@ const clouds = {
   lastEdited: "2026-11-29T00:00:00Z",
 };
 
-async function mockDesktop(page: Page, scenario: "preview" | "cached" | "hover" | "slow-hover" | "startup") {
-  await page.addInitScript(({ glass, mountains, clouds, scenario }) => {
-    const snapshot = {
-      items: scenario === "startup"
-        ? [clouds, mountains, glass]
-        : scenario === "hover" || scenario === "slow-hover" ? [glass, mountains] : [glass],
-      syncedAt: "2026-12-01T00:00:00Z",
-      authorized: false,
-      assetsRepository: "studio/assets",
-    };
-    let refreshes = 0;
-    const record = (key: string, value: string) => {
-      const data = document.documentElement.dataset;
-      data[key] = data[key] ? `${data[key]} ${value}` : value;
-    };
-    Object.assign(window, {
-      isTauri: true,
-      __TAURI_INTERNALS__: {
-        metadata: { currentWindow: { label: "main" } },
-        transformCallback: () => 1,
-        async invoke(command: string, args: Record<string, unknown>) {
-          if (command === "read_catalog") return snapshot;
-          if (command === "load_catalog") {
-            if (scenario === "cached" && refreshes++ === 0) {
-              await new Promise((done) => setTimeout(done, 100));
-              throw "connectionFailed";
+async function mockDesktop(
+  page: Page,
+  scenario: "preview" | "cached" | "hover" | "slow-hover" | "startup",
+) {
+  await page.addInitScript(
+    ({ glass, mountains, clouds, scenario }) => {
+      const snapshot = {
+        items:
+          scenario === "startup"
+            ? [clouds, mountains, glass]
+            : scenario === "hover" || scenario === "slow-hover"
+              ? [glass, mountains]
+              : [glass],
+        syncedAt: "2026-12-01T00:00:00Z",
+        authorized: false,
+        assetsRepository: "studio/assets",
+      };
+      let refreshes = 0;
+      const record = (key: string, value: string) => {
+        const data = document.documentElement.dataset;
+        data[key] = data[key] ? `${data[key]} ${value}` : value;
+      };
+      Object.assign(window, {
+        isTauri: true,
+        __TAURI_INTERNALS__: {
+          metadata: { currentWindow: { label: "main" } },
+          transformCallback: () => 1,
+          async invoke(command: string, args: Record<string, unknown>) {
+            if (command === "read_catalog") return snapshot;
+            if (command === "load_catalog") {
+              if (scenario === "cached" && refreshes++ === 0) {
+                await new Promise((done) => setTimeout(done, 100));
+                throw "connectionFailed";
+              }
+              return {
+                ...snapshot,
+                authorized: true,
+                assetsRepository:
+                  scenario === "cached" ? "studio/current-assets" : snapshot.assetsRepository,
+              };
             }
-            return {
-              ...snapshot,
-              authorized: true,
-              assetsRepository: scenario === "cached" ? "studio/current-assets" : snapshot.assetsRepository,
-            };
-          }
-          if (command === "load_custom_names") return {};
-          if (command === "load_cover") throw "invalidAsset";
-          if (command === "read_asset_details") {
-            return [
-              { id: "clear", label: "Clear", description: "透明" },
-              { id: "frosted", label: "Frosted", description: "乳白磨砂" },
-            ];
-          }
-          if (command === "prepare_preview") {
-            const asset = snapshot.items.find((item) => item.id === args.id && item.versionKey === args.versionKey);
-            if (!asset) throw "missingVersion";
-            record("preparedPreviews", asset.id);
-            return "ready";
-          }
-          if (command === "open_preview") {
-            const asset = snapshot.items.find((item) => item.id === args.id && item.versionKey === args.versionKey);
-            if (!asset) throw "missingVersion";
-            const variant = args.variantId ?? (asset.id === glass.id ? "default" : asset.id);
-            record("openedPreviews", String(variant));
-            if (variant === "clear") await new Promise((done) => setTimeout(done, 180));
-            if (scenario === "slow-hover") await new Promise((done) => setTimeout(done, 800));
-            return { url: `/preview-fixture/${variant}`, session: String(variant) };
-          }
-          if (command === "read_variant_snippet") {
-            if (args.versionKey !== glass.versionKey) throw "missingVersion";
-            const variant = args.variantId;
-            if (variant === "clear") await new Promise((done) => setTimeout(done, 260));
-            return `<div data-material="${variant}">sample</div>`;
-          }
-          if (command === "close_preview") {
-            record("closedPreviews", String(args.session));
-            return;
-          }
-          if (command.endsWith("|listen")) return 1;
-          return false;
+            if (command === "load_custom_names") return {};
+            if (command === "load_cover") throw "invalidAsset";
+            if (command === "read_asset_details") {
+              return [
+                { id: "clear", label: "Clear", description: "透明" },
+                { id: "frosted", label: "Frosted", description: "乳白磨砂" },
+              ];
+            }
+            if (command === "prepare_preview") {
+              const asset = snapshot.items.find(
+                (item) => item.id === args.id && item.versionKey === args.versionKey,
+              );
+              if (!asset) throw "missingVersion";
+              record("preparedPreviews", asset.id);
+              return "ready";
+            }
+            if (command === "open_preview") {
+              const asset = snapshot.items.find(
+                (item) => item.id === args.id && item.versionKey === args.versionKey,
+              );
+              if (!asset) throw "missingVersion";
+              const variant = args.variantId ?? (asset.id === glass.id ? "default" : asset.id);
+              record("openedPreviews", String(variant));
+              if (variant === "clear") await new Promise((done) => setTimeout(done, 180));
+              if (scenario === "slow-hover") await new Promise((done) => setTimeout(done, 800));
+              return { url: `/preview-fixture/${variant}`, session: String(variant) };
+            }
+            if (command === "read_variant_snippet") {
+              if (args.versionKey !== glass.versionKey) throw "missingVersion";
+              const variant = args.variantId;
+              if (variant === "clear") await new Promise((done) => setTimeout(done, 260));
+              return `<div data-material="${variant}">sample</div>`;
+            }
+            if (command === "close_preview") {
+              record("closedPreviews", String(args.session));
+              return;
+            }
+            if (command.endsWith("|listen")) return 1;
+            return false;
+          },
         },
-      },
-      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
-    });
-  }, { glass, mountains, clouds, scenario });
+        __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+      });
+    },
+    { glass, mountains, clouds, scenario },
+  );
   await page.route("**/preview-fixture/*", (route) => {
     const variant = new URL(route.request().url()).pathname.split("/").at(-1);
     if (variant === mountains.id) {
@@ -147,7 +165,7 @@ async function mockDesktop(page: Page, scenario: "preview" | "cached" | "hover" 
     });
   });
   await page.goto("/");
-  if (scenario !== "startup") await page.locator('button[data-enter-gallery="true"]').click();
+  await expect(page.getByRole("heading", { name: "组件库" })).toBeVisible();
 }
 
 async function centerOf(locator: Locator) {
@@ -156,25 +174,27 @@ async function centerOf(locator: Locator) {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
-test("the authorized catalog prepares the first two cards while the welcome screen is open", async ({ page }) => {
+test("the authorized catalog prepares only the first two cards on launch", async ({ page }) => {
   await mockDesktop(page, "startup");
   const root = page.locator("html");
-  await expect(page.getByRole("heading", { name: /Personal Design Studio/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "组件库" })).toBeVisible();
   await expect(root).toHaveAttribute("data-prepared-previews", "glass mountains");
   await expect(root).not.toHaveAttribute("data-opened-previews");
 
-  await page.locator('button[data-enter-gallery="true"]').click();
   const thirdCard = page.locator("article.asset-card", { hasText: clouds.name });
   await thirdCard.hover();
   await expect(root).toHaveAttribute("data-prepared-previews", /\bclouds\b/);
   await expect(thirdCard.locator("iframe")).toHaveAttribute("src", "/preview-fixture/clouds");
 });
 
-test("hover plays only the card under the mouse and click makes that frame interactive", async ({ page }) => {
+test("hover plays only the card under the mouse and click makes that frame interactive", async ({
+  page,
+}) => {
   await mockDesktop(page, "hover");
   const firstCard = page.locator("article.asset-card", { hasText: glass.name });
   const secondCard = page.locator("article.asset-card", { hasText: mountains.name });
   const root = page.locator("html");
+  await page.keyboard.press("Control+k");
   const search = page.getByRole("searchbox", { name: "搜索素材" });
   await expect(secondCard).toBeVisible();
   const first = await centerOf(firstCard.locator(".asset-card-media"));
@@ -223,13 +243,16 @@ test("filtering cancels a hover while its preview is opening", async ({ page }) 
   const root = page.locator("html");
   await secondCard.hover();
   await expect(root).toHaveAttribute("data-opened-previews", "mountains");
+  await page.keyboard.press("Control+k");
   await page.getByRole("searchbox", { name: "搜索素材" }).fill(glass.name);
   await expect(secondCard).toHaveCount(0);
   await expect(root).toHaveAttribute("data-closed-previews", "mountains");
   await expect(page.locator("iframe")).toHaveCount(0);
 });
 
-test("reduced motion keeps the cover visible and still allows keyboard preview", async ({ page }) => {
+test("reduced motion keeps the cover visible and still allows keyboard preview", async ({
+  page,
+}) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mockDesktop(page, "hover");
   const secondCard = page.locator("article.asset-card", { hasText: mountains.name });
@@ -241,7 +264,33 @@ test("reduced motion keeps the cover visible and still allows keyboard preview",
   await expect(secondCard.locator("iframe")).toHaveAttribute("src", "/preview-fixture/mountains");
 });
 
-test("opens one interactive card, takes the latest style, and copies that style only", async ({ page, context }) => {
+test("hovering a collection style switches preview and copy together", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await mockDesktop(page, "preview");
+  await page.locator(".asset-card-media").first().click();
+  const modal = page.getByRole("dialog", { name: "组件详情" });
+  const clear = modal.getByRole("button", { name: "Clear", exact: true });
+  const frosted = modal.getByRole("button", { name: "Frosted", exact: true });
+  await clear.hover();
+  await frosted.hover();
+  await expect(modal.locator("iframe")).toHaveAttribute("src", "/preview-fixture/frosted");
+  await expect(frosted).toHaveAttribute("aria-pressed", "true");
+  await modal.getByRole("button", { name: "复制此样式" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    '<div data-material="frosted">sample</div>',
+  );
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await clear.hover();
+  await page.waitForTimeout(500);
+  await expect(frosted).toHaveAttribute("aria-pressed", "true");
+  await clear.press("Enter");
+  await expect(modal.locator("iframe")).toHaveAttribute("src", "/preview-fixture/clear");
+});
+
+test("opens one interactive card, takes the latest style, and copies that style only", async ({
+  page,
+  context,
+}) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await mockDesktop(page, "preview");
   const card = page.locator("article.asset-card", { hasText: "玻璃材质" });
@@ -249,6 +298,7 @@ test("opens one interactive card, takes the latest style, and copies that style 
   const cardFrame = card.frameLocator("iframe");
   await cardFrame.getByRole("button", { name: "浅色背景" }).click();
   await expect(cardFrame.getByRole("button", { name: "深色背景" })).toBeVisible();
+  await page.getByRole("button", { name: "展开预览" }).click();
   const workbench = page.getByRole("complementary", { name: "素材预览" });
   await workbench.getByRole("button", { name: "预览", exact: true }).click();
   await expect(card.locator("iframe")).toHaveCount(0);
@@ -264,8 +314,9 @@ test("opens one interactive card, takes the latest style, and copies that style 
   await workbench.getByRole("button", { name: "退出全屏", exact: true }).click();
   await expect(workbenchFrame.getByRole("button", { name: "深色背景" })).toBeVisible();
   await workbench.getByRole("button", { name: "复制此样式" }).click();
-  expect(await page.evaluate(() => navigator.clipboard.readText()))
-    .toBe('<div data-material="frosted">sample</div>');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    '<div data-material="frosted">sample</div>',
+  );
   await expect(workbench.getByRole("button", { name: "已复制" })).toBeVisible();
   await expect(page.locator("iframe")).toHaveCount(1);
   await page.getByRole("banner").getByRole("button", { name: "欢迎页" }).click();
@@ -273,7 +324,10 @@ test("opens one interactive card, takes the latest style, and copies that style 
   await expect(page.locator("html")).toHaveAttribute("data-closed-previews", /\bfrosted\b/);
 });
 
-test("recovers the cached catalog and copies from the repository returned by the retry", async ({ page, context }) => {
+test("recovers the cached catalog and copies from the repository returned by the retry", async ({
+  page,
+  context,
+}) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await mockDesktop(page, "cached");
   const card = page.locator("article.asset-card", { hasText: "玻璃材质" });
@@ -284,8 +338,213 @@ test("recovers the cached catalog and copies from the repository returned by the
   await page.getByRole("button", { name: "重试连接" }).click();
   await expect(card).toBeVisible();
   await expect(card.getByRole("button", { name: "试用" })).toBeVisible();
-  await page.getByRole("complementary", { name: "素材预览" })
-    .getByRole("button", { name: "复制指令", exact: true }).first().click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()))
+  await page.getByRole("button", { name: "展开预览" }).click();
+  await page
+    .getByRole("complementary", { name: "素材预览" })
+    .getByRole("button", { name: "复制指令", exact: true })
+    .first()
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toContain("仓库：studio/current-assets");
+});
+test("the left edge peeks without reflow and pinning survives reload", async ({ page }) => {
+  await page.goto("/");
+  const nav = page.locator("#library-navigation");
+  const pin = page.locator('[aria-controls="library-navigation"]');
+  const grid = page.locator(".studio-gallery");
+  const initial = await grid.boundingBox();
+  await page.mouse.move(1, 130);
+  await page.mouse.move(450, 135);
+  await page.waitForTimeout(230);
+  await expect(pin).toHaveAttribute("aria-expanded", "false");
+  await page.mouse.move(1, 130);
+  await expect(pin).toHaveAttribute("aria-expanded", "true");
+  await expect(nav).not.toHaveAttribute("inert", "");
+  expect(await grid.boundingBox()).toEqual(initial);
+  await page.mouse.move(475, 137);
+  await expect(pin).toHaveAttribute("aria-expanded", "false");
+  await pin.click();
+  await expect(pin).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  await expect(pin).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Agent", exact: true }).click();
+  await expect(nav).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Agent" })).toBeVisible();
+  await page.getByRole("button", { name: "组件库", exact: true }).click();
+  await expect(pin).toHaveAttribute("aria-pressed", "true");
+  await pin.click();
+  await page.reload();
+  await expect(pin).toHaveAttribute("aria-pressed", "false");
+});
+test("search never dismisses a collection draft and an unconfirmed style never replaces an Agent draft", async ({
+  page,
+}) => {
+  await page.addInitScript(
+    ({ glass }) => {
+      const draft = JSON.stringify({
+        name: "旧稿",
+        mode: "new",
+        brief: "保留这个意图",
+        versions: [],
+      });
+      const settings = new Map([["draft", draft]]);
+      Object.assign(window, {
+        isTauri: true,
+        __TAURI_INTERNALS__: {
+          metadata: { currentWindow: { label: "main" } },
+          transformCallback: () => 1,
+          async invoke(command: string, args: Record<string, string>) {
+            if (command === "read_library")
+              return {
+                items: [{ ...glass, revision: "local-1" }],
+                migrationDone: true,
+                pinned: false,
+                syncMode: "off",
+              };
+            if (command === "read_setting") return settings.get(args.key) ?? null;
+            if (command === "save_setting") {
+              settings.set(args.key, args.value);
+              return;
+            }
+            if (command === "load_custom_names") return {};
+            if (command === "read_asset_details")
+              return [{ id: "clear", label: "Clear", description: "透明" }];
+            if (command.endsWith("|listen")) return 1;
+            return false;
+          },
+        },
+        __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+      });
+    },
+    { glass },
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "收集素材" }).click();
+  await page.getByRole("button", { name: "代码", exact: true }).click();
+  const field = page.getByRole("textbox", { name: "HTML 源码" });
+  await field.fill("<p>保留</p>");
+  await page.keyboard.press("Control+k");
+  await expect(field).toHaveValue("<p>保留</p>");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "更多操作" }).click();
+  await page.getByRole("menuitem", { name: "微调组件" }).click();
+  await page.getByRole("dialog", { name: "选择组件" }).waitFor();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("textbox", { name: "制作要求" })).toHaveValue("保留这个意图");
+  await page.getByRole("button", { name: "组件库", exact: true }).click();
+  await page.getByRole("button", { name: "Agent", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "制作要求" })).toHaveValue("保留这个意图");
+});
+test("collection rejects missing files and copying embeds CSS assets relative to the sheet", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.addInitScript(
+    ({ glass }) => {
+      Object.assign(window, {
+        isTauri: true,
+        __TAURI_INTERNALS__: {
+          metadata: { currentWindow: { label: "main" } },
+          transformCallback: () => 1,
+          async invoke(command: string) {
+            if (command === "read_library")
+              return {
+                items: [{ ...glass, revision: "local-1" }],
+                migrationDone: true,
+                pinned: false,
+                syncMode: "off",
+              };
+            if (command === "read_package")
+              return {
+                "manifest.json": btoa(JSON.stringify({ entry: "preview/index.html" })),
+                "preview/index.html": btoa(
+                  '<html><head><link rel="stylesheet" href="styles/design.css"></head><body>CSS</body></html>',
+                ),
+                "preview/styles/design.css": btoa('body{background:url("../img/bg.svg")}'),
+                "preview/img/bg.svg": btoa('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+              };
+            if (command === "load_custom_names") return {};
+            if (command === "read_asset_details") return [];
+            if (command.endsWith("|listen")) return 1;
+            return false;
+          },
+        },
+        __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+      });
+    },
+    { glass },
+  );
+  await page.goto("/");
+  await page.locator("article").getByRole("button", { name: "复制", exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain("data:image/svg+xml;base64,");
+  await page.getByRole("button", { name: "收集素材" }).click();
+  await page.getByRole("button", { name: "代码", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "HTML 源码" })
+    .fill('<img src="absent.png"><script src="missing.js"></script>');
+  await page.getByRole("button", { name: "保存到组件库" }).click();
+  await expect(page.getByRole("alert")).toContainText("素材缺少");
+});
+test("local tickets are released on leave and do not play before the dwell", async ({ page }) => {
+  await page.addInitScript(
+    ({ glass }) => {
+      Object.assign(window, {
+        isTauri: true,
+        __TAURI_INTERNALS__: {
+          metadata: { currentWindow: { label: "main" } },
+          transformCallback: () => 1,
+          async invoke(command: string, args: { session: string }) {
+            if (command === "read_library")
+              return {
+                items: [{
+                  ...glass,
+                  revision: "local",
+                  versionKey: document.documentElement.dataset.nextVersion ?? glass.versionKey,
+                }],
+                migrationDone: true,
+                repository: "studio/assets",
+                syncMode: "pull",
+              };
+            if (command === "load_custom_names") return {};
+            if (command === "read_asset_details") return [];
+            if (command === "open_preview") {
+              const session = String(Number(document.documentElement.dataset.opens || 0) + 1);
+              document.documentElement.dataset.opens = session;
+              return { url: "/local-hover", session };
+            }
+            if (command === "close_preview") document.documentElement.dataset.closed = args.session;
+            if (command.endsWith("|listen")) return 1;
+            return false;
+          },
+        },
+        __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+      });
+    },
+    { glass },
+  );
+  await page.route("**/local-hover", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<p>Local draft</p>" }),
+  );
+  await page.goto("/");
+  const card = page.locator("article.asset-card");
+  await card.hover();
+  await expect(page.locator("html")).toHaveAttribute("data-opens", "1");
+  await expect(card.locator("iframe")).toHaveCount(0);
+  await page.mouse.move(550, 80);
+  await expect(page.locator("html")).toHaveAttribute("data-closed", "1");
+  await card.hover();
+  await expect(page.locator("html")).toHaveAttribute("data-opens", "2");
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(card.frameLocator("iframe").getByText("Local draft")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-opens", "2");
+  await page.evaluate(() => {
+    document.documentElement.dataset.nextVersion = "updated";
+    window.dispatchEvent(new Event("online"));
+  });
+  await expect(card.locator("iframe")).toHaveCount(0);
+  await expect(page.locator("html")).toHaveAttribute("data-closed", "2");
 });

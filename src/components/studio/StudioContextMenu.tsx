@@ -13,6 +13,7 @@ export interface ContextMenuState {
 interface StudioContextMenuProps {
   menu: ContextMenuState | null;
   onClose: () => void;
+  children?: React.ReactNode;
   onPreview: (itemId: string) => void;
   onStopPreview: () => void;
   onRename: (itemId: string) => void;
@@ -21,6 +22,7 @@ interface StudioContextMenuProps {
 
 export function StudioContextMenu({
   menu,
+  children,
   onClose,
   onPreview,
   onStopPreview,
@@ -48,7 +50,7 @@ export function StudioContextMenu({
   }, [menu, onClose]);
 
   const left = menu ? Math.min(menu.x, window.innerWidth - 172) : 0;
-  const top = menu ? Math.min(menu.y, window.innerHeight - 132) : 0;
+  const top = menu ? Math.min(menu.y, window.innerHeight - 325) : 0;
 
   return (
     <AnimatePresence>
@@ -63,6 +65,7 @@ export function StudioContextMenu({
           exit={{ opacity: 0, scale: 0.94, y: -4 }}
           transition={{ type: "spring", stiffness: 560, damping: 30 }}
         >
+          {children}
           {menu.canPreview && (
             <button
               type="button"

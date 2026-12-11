@@ -26,7 +26,7 @@ pub fn cloud_client() -> Result<&'static Client, CatalogError> {
                 .redirect(Policy::none())
                 .connect_timeout(Duration::from_secs(5))
                 .timeout(Duration::from_secs(15))
-                .user_agent("PersonalDesignStudio/0.1.0")
+                .user_agent(concat!("PersonalDesignStudio/", env!("CARGO_PKG_VERSION")))
                 .build()
         })
         .as_ref()

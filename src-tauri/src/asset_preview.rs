@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     future::Future,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -142,23 +142,81 @@ struct GitHubFile {
     content: Option<String>,
 }
 
-struct AssetSource<'a> {
-    grant: &'a AuthorizedAsset,
-    client: &'static Client,
-    token: String,
+pub type Package = BTreeMap<String, String>;
+
+pub fn read_package(path: &std::path::Path, hash: &str) -> Result<Package, PreviewError> {
+    if std::fs::metadata(path)
+        .map_err(|_| PreviewError::MissingVersion)?
+        .len()
+        > 192 * 1024 * 1024
+    {
+        return Err(PreviewError::InvalidAsset);
+    }
+    let bytes = std::fs::read(path).map_err(|_| PreviewError::MissingVersion)?;
+    if format!("{:x}", Sha256::digest(&bytes)) != hash {
+        return Err(PreviewError::InvalidAsset);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| PreviewError::InvalidAsset)
 }
 
+pub fn file_bytes(files: &Package, name: &str, maximum: usize) -> Result<Bytes, PreviewError> {
+    let data = files.get(name).ok_or(PreviewError::MissingVersion)?;
+    if data.len() > maximum.div_ceil(3) * 4 {
+        return Err(PreviewError::InvalidAsset);
+    }
+    let bytes = BASE64
+        .decode(data)
+        .map_err(|_| PreviewError::InvalidAsset)?;
+    if bytes.len() > maximum {
+        return Err(PreviewError::InvalidAsset);
+    }
+    Ok(Bytes::from(bytes))
+}
+
+pub fn validate_package(files: &Package) -> Result<PreviewManifest, PreviewError> {
+    let manifest =
+        preview_manifest::decode(&file_bytes(files, "manifest.json", MAX_MANIFEST_BYTES)?)
+            .map_err(|_| PreviewError::InvalidAsset)?;
+    for file in &manifest.files {
+        resource_mime(&file.path).ok_or(PreviewError::InvalidAsset)?;
+        check_integrity(file, &file_bytes(files, &file.path, file.bytes)?)?;
+    }
+    for variant in &manifest.variants {
+        let f = &variant.snippet;
+        let data = file_bytes(files, &f.path, f.bytes)?;
+        check_integrity(f, &data)?;
+        std::str::from_utf8(&data).map_err(|_| PreviewError::InvalidAsset)?;
+    }
+    if let Some(path) = manifest.cover.as_deref() {
+        cover_mime(path).ok_or(PreviewError::InvalidAsset)?;
+        file_bytes(files, path, MAX_COVER_BYTES)?;
+    }
+    Ok(manifest)
+}
+
+enum AssetSource<'a> {
+    Local(Package),
+    Remote {
+        grant: &'a AuthorizedAsset,
+        client: &'static Client,
+        token: String,
+    },
+}
 impl<'a> AssetSource<'a> {
     async fn new(grant: &'a AuthorizedAsset) -> Result<Self, PreviewError> {
         ensure_authorized(grant)?;
-        let (token, client) = tauri::async_runtime::spawn_blocking(|| {
-            let token = credential()?;
-            let client = notion::cloud_client().map_err(|_| PreviewError::ConnectionFailed)?;
-            Ok::<_, PreviewError>((token, client))
-        })
-        .await
-        .map_err(|_| PreviewError::ServerUnavailable)??;
-        Ok(Self {
+        if let Some(path) = grant.local.clone() {
+            let hash = grant.version.commit_sha.clone();
+            return tauri::async_runtime::spawn_blocking(move || read_package(&path, &hash))
+                .await
+                .map_err(|_| PreviewError::ServerUnavailable)?
+                .map(Self::Local);
+        }
+        let token = tauri::async_runtime::spawn_blocking(credential)
+            .await
+            .map_err(|_| PreviewError::CredentialUnavailable)??;
+        let client = notion::cloud_client().map_err(|_| PreviewError::ConnectionFailed)?;
+        Ok(Self::Remote {
             grant,
             client,
             token,
@@ -166,7 +224,14 @@ impl<'a> AssetSource<'a> {
     }
 
     async fn read(&self, file: &str, maximum: usize) -> Result<Bytes, PreviewError> {
-        read_asset(self.client, &self.token, self.grant, file, maximum).await
+        match self {
+            Self::Local(files) => file_bytes(files, file, maximum),
+            Self::Remote {
+                grant,
+                client,
+                token,
+            } => read_asset(client, token, grant, file, maximum).await,
+        }
     }
 
     async fn manifest(&self) -> Result<PreviewManifest, PreviewError> {
@@ -198,6 +263,69 @@ impl<'a> AssetSource<'a> {
             resources,
         }))
     }
+}
+
+pub async fn download_package(grant: AuthorizedAsset) -> Result<Package, PreviewError> {
+    let source = AssetSource::new(&grant).await?;
+    let json = source.read("manifest.json", MAX_MANIFEST_BYTES).await?;
+    let manifest = preview_manifest::decode(&json).map_err(|_| PreviewError::InvalidAsset)?;
+    let raw: serde_json::Value =
+        serde_json::from_slice(&json).map_err(|_| PreviewError::InvalidAsset)?;
+    let mut requests = BTreeMap::new();
+    for f in manifest
+        .files
+        .iter()
+        .chain(manifest.variants.iter().map(|v| &v.snippet))
+    {
+        requests.insert(f.path.clone(), f.bytes);
+    }
+    if let Some(path) = manifest.cover.as_ref() {
+        requests.insert(path.clone(), MAX_COVER_BYTES);
+    }
+    if let Some(sources) = raw["source"].as_array() {
+        for file in sources.iter().filter_map(|v| v.as_str()) {
+            if file.starts_with("src/") && valid_member(file) {
+                requests.entry(file.into()).or_insert(4 * 1024 * 1024);
+            }
+        }
+    }
+    if let Some(license) = raw["license"].as_str().filter(|p| valid_member(p)) {
+        requests.insert(license.into(), 256 * 1024);
+    }
+    if requests.len() > 1024 {
+        return Err(PreviewError::InvalidAsset);
+    }
+    let mut files: Package = stream::iter(requests)
+        .map(|(path, max)| {
+            let source = &source;
+            async move {
+                let bytes = source.read(&path, max).await?;
+                Ok::<_, PreviewError>((path, BASE64.encode(bytes)))
+            }
+        })
+        .buffer_unordered(6)
+        .try_collect()
+        .await?;
+    if manifest.cover.is_none() {
+        if let Ok(bytes) = source.read("cover.webp", MAX_COVER_BYTES).await {
+            files.insert("cover.webp".into(), BASE64.encode(bytes));
+        }
+    }
+    ensure_authorized(&grant)?;
+    files.insert("manifest.json".into(), BASE64.encode(json));
+    validate_package(&files)?;
+    Ok(files)
+}
+
+pub fn valid_member(path: &str) -> bool {
+    path.len() <= 255
+        && path.split('/').all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && part
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+        })
 }
 
 impl PreviewServer {
@@ -273,7 +401,11 @@ impl PreviewServer {
                     if manifest.files.iter().map(|file| file.bytes).sum::<usize>()
                         > MAX_WARMED_BYTES
                     {
-                        return Ok(PrepareStatus::Unavailable);
+                        return Ok(if grant.local.is_some() {
+                            PrepareStatus::Ready
+                        } else {
+                            PrepareStatus::Unavailable
+                        });
                     }
                     let bundle = source.bundle(manifest).await?;
                     ensure_authorized(&grant)?;
@@ -321,7 +453,12 @@ impl PreviewServer {
         let deadline = Instant::now() + OPEN_TIMEOUT;
         timeout_at(
             deadline,
-            self.open_with_deadline(grant, variant_id, warmed_only, deadline),
+            self.open_with_deadline(
+                grant.clone(),
+                variant_id,
+                warmed_only && grant.local.is_none(),
+                deadline,
+            ),
         )
         .await
         .map_err(|_| PreviewError::ConnectionFailed)?
@@ -650,7 +787,7 @@ async fn serve(State(active): State<ActivePreview>, uri: Uri) -> Response {
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
-fn credential() -> Result<String, PreviewError> {
+pub(crate) fn credential() -> Result<String, PreviewError> {
     let entry = keyring::Entry::new_with_target(
         "PersonalDesignStudio.GitHub",
         "PersonalDesignStudio",

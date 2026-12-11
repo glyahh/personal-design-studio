@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export interface CatalogItem {
   id: string;
@@ -16,6 +16,13 @@ export interface CatalogItem {
   lastEdited: string;
   version: { path: string; commitSha: string } | null;
   versionKey: string | null;
+  review?: { note: string; reference: string; at: number; checked: boolean } | null;
+  revision?: string;
+  cover?: string | null;
+  trashed?: boolean;
+  shared?: boolean;
+  dirty?: boolean;
+  conflict?: boolean;
 }
 
 interface CatalogSnapshot {
@@ -51,43 +58,160 @@ function readCatalog() {
 function loadCatalog(): Promise<CatalogState> {
   loading ??= invoke<CatalogSnapshot>("load_catalog")
     .then((snapshot): CatalogState => ({ kind: "ready", snapshot }))
-    .catch(async (error: unknown): Promise<CatalogState> => ({
-      kind: "failed",
-      message: statusMessages.get(error) ?? "无法连接 Notion",
-      snapshot: await readCatalog(),
-    }))
-    .finally(() => { loading = undefined; });
+    .catch(
+      async (error: unknown): Promise<CatalogState> => ({
+        kind: "failed",
+        message: statusMessages.get(error) ?? "无法连接 Notion",
+        snapshot: await readCatalog(),
+      }),
+    )
+    .finally(() => {
+      loading = undefined;
+    });
   return loading;
 }
 
+export interface LibrarySnapshot {
+  items: CatalogItem[];
+  migrationDone: boolean;
+  hasLegacy: boolean;
+  repository: string | null;
+  pinned: boolean;
+  syncMode: "off" | "pull" | "both";
+  lastSync: string | null;
+}
+export type SaveItem = (item: CatalogItem, files?: Record<string, string>) => Promise<void>;
+export function setting(key: string, value: string) {
+  if (!isTauri()) {
+    localStorage.setItem("studio." + key, value);
+    return Promise.resolve();
+  }
+  return invoke<void>("save_setting", { key, value });
+}
+export function readSetting(key: string) {
+  if (!isTauri()) return Promise.resolve(localStorage.getItem("studio." + key));
+  return invoke<string | null>("read_setting", { key });
+}
+export function message(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
 export function useCatalog() {
-  const [catalog, setCatalog] = useState<CatalogState>(() => ({
+  const [catalog, setCatalog] = useState<CatalogState>({
     kind: isTauri() ? "loading" : "local",
     snapshot: null,
-  }));
-
-  useEffect(() => {
-    if (!isTauri()) return;
-    let active = true;
-    void readCatalog().then((snapshot) => {
-      if (active && snapshot) {
-        setCatalog((current) =>
-          current.kind === "loading" && !current.snapshot
-            ? { ...current, snapshot }
-            : current,
-        );
+  });
+  const [library, setLibrary] = useState<LibrarySnapshot | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [notice, setNotice] = useState("");
+  const generation = useRef(0);
+  const running = useRef(false);
+  const migrating = useRef(false);
+  const reload = useCallback(async () => {
+    if (!isTauri()) return null;
+    const epoch = ++generation.current;
+    const local = await invoke<LibrarySnapshot>("read_library");
+    if (epoch === generation.current && local) setLibrary(local);
+    return local;
+  }, []);
+  const migrate = useCallback(async () => {
+    if (migrating.current || !isTauri()) return;
+    migrating.current = true;
+    setCatalog((prev) => ({ kind: "loading", snapshot: prev.snapshot }));
+    try {
+      const result = await loadCatalog();
+      setCatalog(result);
+      if (result.kind === "ready") {
+        const missed = await invoke<string[]>("migrate_catalog");
+        await reload();
+        if (missed?.length) setNotice("待下载：" + missed.join("、"));
       }
+    } catch (e) {
+      setNotice(message(e));
+    } finally {
+      migrating.current = false;
+    }
+  }, [reload]);
+  const sync = useCallback(async () => {
+    if (running.current || !isTauri()) return;
+    running.current = true;
+    setSyncing(true);
+    try {
+      await invoke("sync_library");
+      setNotice("");
+    } catch (e) {
+      setNotice(message(e));
+    } finally {
+      running.current = false;
+      setSyncing(false);
+      await reload().catch((e) => setNotice(message(e)));
+    }
+  }, [reload]);
+  useEffect(() => {
+    let active = true;
+    void reload()
+      .then(async (local) => {
+        if (!isTauri() || !active) return;
+        if (local && (!local.hasLegacy || local.migrationDone)) {
+          setCatalog({ kind: "local", snapshot: null });
+          return;
+        }
+        const cached = await readCatalog();
+        if (!active) return;
+        if (cached)
+          setCatalog((prev) => (prev.kind === "loading" ? { ...prev, snapshot: cached } : prev));
+        void migrate();
+      })
+      .catch((e) => {
+        setNotice(message(e));
+        setCatalog({ kind: "local", snapshot: null });
+      });
+    return () => {
+      active = false;
+    };
+  }, [reload, migrate]);
+  const mode = library?.syncMode;
+  const repository = library?.repository;
+  useEffect(() => {
+    if (!repository || mode === "off") return;
+    const first = setTimeout(sync, 1800);
+    const timer = setInterval(sync, 15 * 60 * 1000);
+    window.addEventListener("online", sync);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+      window.removeEventListener("online", sync);
+    };
+  }, [mode, repository, sync]);
+  const save: SaveItem = useCallback(async (item, files) => {
+    const { revision, shared, dirty, conflict, ...entry } = item;
+    const updated = await invoke<LibrarySnapshot>("save_record", {
+      entry,
+      expected: revision ?? null,
+      files: files ?? null,
+      shared: shared ?? false,
     });
-    void loadCatalog().then((result) => {
-      if (active) setCatalog(result);
-    });
-    return () => { active = false; };
+    ++generation.current;
+    setLibrary(updated);
   }, []);
-
-  const refresh = useCallback(() => {
-    setCatalog((current) => ({ kind: "loading", snapshot: current.snapshot }));
-    void loadCatalog().then(setCatalog);
-  }, []);
-
-  return { catalog, refresh };
+  const pending = library?.items
+    .filter((i) => i.dirty && !i.conflict)
+    .map((i) => i.revision)
+    .join(",");
+  useEffect(() => {
+    if (!pending || mode !== "both" || !repository) return;
+    const id = setTimeout(sync, 5000);
+    return () => clearTimeout(id);
+  }, [pending, mode, repository, sync]);
+  return {
+    catalog,
+    library,
+    save,
+    reload,
+    migrate,
+    refresh: migrate,
+    sync,
+    syncing,
+    notice,
+    setNotice,
+  };
 }

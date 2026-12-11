@@ -13,14 +13,8 @@ interface AssetCoverProps {
   canLoad: boolean;
 }
 
-export function AssetCover({
-  item,
-  displayName,
-  index,
-  large = false,
-  canLoad,
-}: AssetCoverProps) {
-  const versionKey = canLoad ? item.versionKey : null;
+export function AssetCover({ item, displayName, index, large = false, canLoad }: AssetCoverProps) {
+  const versionKey = canLoad && !item.cover ? item.versionKey : null;
   const [cover, setCover] = useState<{ versionKey: string; url: string } | null>(null);
 
   useEffect(() => {
@@ -34,11 +28,21 @@ export function AssetCover({
     };
   }, [item.id, versionKey]);
 
+  if (item.cover)
+    return (
+      <div className={cn("asset-real-cover", large && "is-large")}>
+        <img src={item.cover} alt={displayName} draggable={false} />
+      </div>
+    );
   if (cover && cover.versionKey === versionKey) {
     return (
       <div className={cn("asset-real-cover", large && "is-large")}>
         <motion.img
           src={cover.url}
+          onLoad={(e) => {
+            const image = e.currentTarget;
+            if (image.naturalWidth > image.naturalHeight) image.style.objectPosition = "center top";
+          }}
           alt={displayName}
           draggable={false}
           initial={{ opacity: 0, scale: 1.02 }}
@@ -49,11 +53,5 @@ export function AssetCover({
     );
   }
 
-  return (
-    <AssetSpecimenCover
-      item={{ ...item, name: displayName }}
-      index={index}
-      large={large}
-    />
-  );
+  return <AssetSpecimenCover item={{ ...item, name: displayName }} index={index} large={large} />;
 }

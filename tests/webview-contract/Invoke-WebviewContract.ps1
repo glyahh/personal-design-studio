@@ -5,14 +5,10 @@ $project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 if (Test-Path -LiteralPath $FixtureRoot) { throw 'Choose a new directory for the isolated fixture' }
 $fixture = (New-Item -ItemType Directory -Path $FixtureRoot).FullName
 $dist = (New-Item -ItemType Directory -Path (Join-Path $fixture 'dist')).FullName
-$archive = Join-Path $fixture 'studio-src.tar'
-git -C $project archive --format=tar --output=$archive HEAD src-tauri
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-tar.exe -xf $archive -C $fixture
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-Remove-Item -LiteralPath $archive
-
-$tauri = Join-Path $fixture 'src-tauri'
+$tauri = (New-Item -ItemType Directory -Path (Join-Path $fixture 'src-tauri')).FullName
+foreach ($entry in @('src', 'icons', 'capabilities', 'Cargo.toml', 'Cargo.lock', 'tauri.conf.json')) {
+    Copy-Item -LiteralPath (Join-Path $project "src-tauri/$entry") -Destination $tauri -Recurse
+}
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fixture-main.rs') -Destination (Join-Path $tauri 'src/main.rs') -Force
 Add-Content -LiteralPath (Join-Path $tauri 'src/asset_preview.rs') -Value (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'fixture-seed.rs'))
 Add-Content -LiteralPath (Join-Path $tauri 'src/catalog.rs') -Value @'
@@ -22,6 +18,7 @@ pub(crate) fn contract_fixture_grant() -> AuthorizedAsset {
         version: AssetVersion::checked("assets/fixture", &"a".repeat(40)).unwrap(),
         key: String::new(),
         valid: Arc::new(AtomicBool::new(true)),
+        local: None,
     }
 }
 '@
@@ -65,7 +62,7 @@ window.showFixture = async (url) => {
 };
 '@
 
-$target = Join-Path $project 'src-tauri/target'
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $project 'src-tauri/target' }
 cargo build --locked --release --target x86_64-pc-windows-msvc --target-dir $target --features tauri/custom-protocol --manifest-path (Join-Path $tauri 'Cargo.toml') --bin studio-preview-contract-fixture
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 node (Join-Path $PSScriptRoot 'probe.mjs') (Join-Path $target 'x86_64-pc-windows-msvc/release/studio-preview-contract-fixture.exe') $fixture

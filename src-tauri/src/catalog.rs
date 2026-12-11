@@ -129,14 +129,28 @@ pub struct AuthorizedAsset {
     pub version: AssetVersion,
     key: String,
     valid: Arc<AtomicBool>,
+    pub local: Option<PathBuf>,
 }
 
 impl AuthorizedAsset {
+    pub(crate) fn installed(id: &str, hash: &str, path: PathBuf) -> Self {
+        Self {
+            repository: String::new(),
+            version: AssetVersion {
+                path: id.into(),
+                commit_sha: hash.into(),
+            },
+            key: hash.into(),
+            valid: Arc::new(AtomicBool::new(true)),
+            local: Some(path),
+        }
+    }
+
     pub fn is_valid(&self) -> bool {
         self.valid.load(Ordering::Acquire)
     }
 
-    fn revoke(&self) {
+    pub(crate) fn revoke(&self) {
         self.valid.store(false, Ordering::Release);
     }
 
@@ -147,6 +161,7 @@ impl AuthorizedAsset {
             version,
             key: String::new(),
             valid: Arc::new(AtomicBool::new(true)),
+            local: None,
         }
     }
 
@@ -516,6 +531,7 @@ impl CatalogMemory {
                             version: version.clone(),
                             key: key.clone(),
                             valid: Arc::new(AtomicBool::new(true)),
+                            local: None,
                         }
                     }
                 };

@@ -28,10 +28,10 @@
 
 - **Borderless Native Windows Shell** — Custom frameless window powered by Tauri 2 and Windows DWM (`DWMWA_BORDER_COLOR` transparent border + Windows 11 native rounded corners), seamless native window controls, and hardened WebView2 settings that eliminate browser context menus, zoom, and status bars.
 - **Swiss Style × Creative Studio UI** — Warm off-white (`#F7F6F2`), charcoal ink (`#171615`), disciplined hairline borders, and muted brick red (`#B85648`) as the single accent color across a collapsible three-pane workspace.
-- **Interactive WebGL Welcome Canvas** — Launches into an optically centered welcome screen layered over a custom GLSL `GlyphBackground` shader featuring subtle character clouds, cursor ink trails, and tactile click ripples.
-- **Ephemeral Sandboxed Live Previews** — Fetches pinned GitHub asset versions on demand into memory and serves them from a local loopback Axum server inside an isolated `sandbox="allow-scripts"` iframe with strict CSP and zero outbound network access.
-- **Notion Index + Versioned GitHub Assets** — Uses Notion purely as a lightweight metadata index while pinning source code, offline preview bundles, and SHA-256 integrity manifests to immutable Git commits in your own asset repository.
-- **Agent-Ready Reuse & Inline Renaming** — One-click structured reuse prompts tailored for coding agents, multi-viewport preview switching (Desktop / Tablet / Mobile), animation replay, fullscreen inspection, and persistent local asset renaming.
+- **Library on launch** Hover to preview, copy individual variants, and pin the left navigation. The home icon opens the WebGL welcome screen.
+- **Local storage** SQLite holds the catalog in AppData. SHA-256 identifies each immutable package. Import links, images, HTML, static folders, or ZIP files.
+- **Migration and sync** A configured Notion catalog supplies the initial pinned GitHub revisions. Use the cloud button to retry migration, manage background sync, and resolve conflicts.
+- **Agent workspace** Edit HTML and adjust colors offline, or use an installed and signed-in Codex CLI, local Ollama, or the OpenAI API. Confirm a draft to save it as a new component.
 
 <div align="center">
   <img src="./docs/assets/welcome.png" alt="Personal Design Studio — Interactive WebGL Welcome Screen" width="100%" />
@@ -41,7 +41,7 @@
 
 ## Architecture
 
-Personal Design Studio separates **metadata indexing**, **immutable asset storage**, and **desktop presentation** so your local machine stays clean with zero asset disk caching:
+The local library serves installed components. Synchronization runs in the background.
 
 ```mermaid
 flowchart LR
@@ -52,7 +52,7 @@ flowchart LR
 
   subgraph Rust["Tauri 2 + Rust Core"]
     Config["studio-config.json / Env"]
-    Keyring["Windows Credential Manager<br/>(Read-Only Tokens)"]
+    Keyring["Windows Credential Manager<br/>(Scoped Tokens)"]
     Axum["Ephemeral Loopback Axum<br/>(In-Memory + SHA-256 Verified)"]
     Guard["WebView2 Network & Frame Guard<br/>(InPrivate, Zero Outbound)"]
   end
@@ -66,8 +66,10 @@ flowchart LR
   Config --> Rust
   Keyring --> Notion
   Keyring --> GitHub
-  Notion -->|Catalog JSON| Gallery
-  GitHub -->|Verified Bytes| Axum
+  Notion -->|Initial import| Library[SQLite + local packages]
+  Library --> Gallery
+  GitHub <--> Library
+  Library --> Axum
   Axum -->|Loopback no-store| Guard
   Guard --> Workbench
 ```
@@ -108,14 +110,18 @@ $env:STUDIO_NOTION_DATA_SOURCE_ID = "00000000-0000-0000-0000-000000000000"
 $env:STUDIO_ASSETS_REPOSITORY = "your-org/your-design-assets"
 ```
 
-### 3. Store Read-Only Credentials in Windows Credential Manager
+### 3. Optional cloud credentials in Windows Credential Manager
 
 The desktop client never stores tokens in source code or plaintext config files. Add two Generic Credentials in **Windows Credential Manager** (or via `cmdkey`):
 
 | Target Name | Username | Secret Value |
 | --- | --- | --- |
 | `PersonalDesignStudio.Notion` | `studio` | Read-only Notion Integration token |
-| `PersonalDesignStudio.GitHub` | `studio` | Fine-grained GitHub PAT (`Contents: Read-only` on your asset repo) |
+| `PersonalDesignStudio.GitHub` | `studio` | Fine-grained GitHub PAT (`Contents: Read-only for pulls, Read and write for two-way sync` on your asset repo) |
+
+To upload, enable two-way sync and opt each asset in from its menu. Sync runs every 15 minutes, on reconnect, and after shared edits. Versioned records live in studio-library/v1/ on the asset repository’s default branch. Drafts stay local.
+
+Agent defaults to Codex CLI. Choose a local Ollama port or an OpenAI API model in settings. API keys use Windows Credential Manager. Review inputs before remote generation. Use Edit HTML to preview self-contained code offline.
 
 ### 4. Run or Build
 
@@ -203,7 +209,7 @@ Example `manifest.json`:
 
 ## Security & Isolation Model
 
-- **Zero Disk Persistence for Assets**: Previews and covers are held strictly in bounded memory (128 MiB cap) and served with `Cache-Control: no-store`.
+- **Offline previews** Installed packages persist locally. A single sandbox session serves up to 128 MiB of preview files per package.
 - **InPrivate WebView2**: Launches WebView2 in incognito mode with host objects, downloads, browser shortcuts, and default context menus disabled.
 - **Strict Network Containment**: All WebView2 resource requests outside the app origin, Tauri IPC, `data:image/*`, and the single active loopback preview session are blocked with `403 Forbidden`. WebRTC / WebTransport APIs are removed on document creation.
 - **Cryptographic Integrity**: Every preview file is validated against its declared byte length and SHA-256 hash before entering memory.

@@ -10,8 +10,11 @@ use std::{
 use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 mod asset_preview;
+mod authoring;
 mod catalog;
 mod config;
+mod github_sync;
+mod library;
 mod notion;
 mod preview_manifest;
 mod windows_preview;
@@ -85,6 +88,9 @@ fn preview_grant(
 ) -> Result<catalog::AuthorizedAsset, asset_preview::PreviewError> {
     if !is_gallery(window) {
         return Err(asset_preview::PreviewError::AccessDenied);
+    }
+    if let Some(grant) = window.state::<library::Library>().grant(id, version_key) {
+        return Ok(grant);
     }
     studio
         .catalog
@@ -228,6 +234,21 @@ fn apply_windows_transparent_border(window: &WebviewWindow) {
 fn main() -> tauri::Result<()> {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
+            library::read_library,
+            library::save_record,
+            library::read_package,
+            library::preview_draft,
+            library::save_setting,
+            library::read_setting,
+            library::migrate_catalog,
+            github_sync::sync_library,
+            github_sync::resolve_conflict,
+            authoring::generate_component,
+            authoring::save_model_key,
+            authoring::cancel_generation,
+            library::capture_studio,
+            library::export_package,
+            authoring::load_reference,
             read_catalog,
             load_catalog,
             open_preview,
@@ -246,6 +267,9 @@ fn main() -> tauri::Result<()> {
             }
         }))
         .setup(|app| {
+            let data_dir = app.path().app_local_data_dir()?;
+            app.manage(library::Library::open(data_dir).map_err(std::io::Error::other)?);
+            app.manage(authoring::Jobs::default());
             app.manage(Studio {
                 catalog: catalog::CatalogState::new(app.path().app_local_data_dir().ok()),
                 ..Studio::default()

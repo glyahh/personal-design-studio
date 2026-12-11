@@ -23,9 +23,7 @@ export interface PreviewIntent {
   slot: "card" | "workbench" | "hover";
 }
 
-type OpenResult =
-  | { kind: "ready"; ticket: PreviewTicket }
-  | { kind: "failed"; message: string };
+type OpenResult = { kind: "ready"; ticket: PreviewTicket } | { kind: "failed"; message: string };
 
 export type PreviewState = ({ kind: "loading" } | OpenResult) & {
   intent: PreviewIntent;
@@ -73,10 +71,14 @@ function sameAsset(left: AssetRef, right: AssetRef) {
 export function usePreviewPlayback() {
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const wanted = useRef<PreviewIntent | null>(null);
-  const active = useRef<Extract<OpenResult, { kind: "ready" }> & {
-    intent: PreviewIntent;
-  } | null>(null);
+  const active = useRef<
+    | (Extract<OpenResult, { kind: "ready" }> & {
+        intent: PreviewIntent;
+      })
+    | null
+  >(null);
   const running = useRef(false);
+  const reserved = useRef<PreviewIntent | null>(null);
 
   const reconcile = useCallback(async () => {
     if (running.current) return;
@@ -91,9 +93,10 @@ export function usePreviewPlayback() {
           continue;
         }
         if (!intent) return;
-        const result = current && current.intent.variantId === intent.variantId
-          ? { kind: "ready" as const, ticket: current.ticket }
-          : await loadPreview(intent);
+        const result =
+          current && current.intent.variantId === intent.variantId
+            ? { kind: "ready" as const, ticket: current.ticket }
+            : await loadPreview(intent);
         if (result.kind === "ready") active.current = { ...result, intent };
         if (wanted.current !== intent) continue;
         if (result.kind === "failed" && current) {
@@ -101,7 +104,7 @@ export function usePreviewPlayback() {
           await releasePreview(current.ticket.session);
           if (wanted.current !== intent) continue;
         }
-        setPreview({ ...result, intent });
+        if (reserved.current !== intent) setPreview({ ...result, intent });
         return;
       }
     } finally {
@@ -109,38 +112,63 @@ export function usePreviewPlayback() {
     }
   }, []);
 
-  const play = useCallback((intent: PreviewIntent) => {
-    if (intent.slot === "hover" && wanted.current && wanted.current.slot !== "hover") return;
-    wanted.current = intent;
-    const current = active.current;
-    setPreview(
-      !running.current && current && sameAsset(intent.asset, current.intent.asset) &&
-        current.intent.variantId === intent.variantId
-        ? { kind: "ready", ticket: current.ticket, intent }
-        : { kind: "loading", intent },
-    );
-    void reconcile();
-  }, [reconcile]);
+  // Get a local ticket early, but mount the iframe only after the full dwell.
+  const reserve = useCallback(
+    (intent: PreviewIntent) => {
+      if (intent.slot !== "hover" || wanted.current || running.current) return;
+      reserved.current = intent;
+      wanted.current = intent;
+      void reconcile();
+    },
+    [reconcile],
+  );
 
-  const stopIfCurrent = useCallback((intent: PreviewIntent | null) => {
-    if (intent && wanted.current !== intent) return;
-    wanted.current = null;
-    setPreview(null);
-    void reconcile();
-  }, [reconcile]);
+  const play = useCallback(
+    (intent: PreviewIntent) => {
+      if (intent.slot === "hover" && wanted.current && wanted.current.slot !== "hover") return;
+      reserved.current = null;
+      wanted.current = intent;
+      const current = active.current;
+      setPreview(
+        !running.current &&
+          current &&
+          sameAsset(intent.asset, current.intent.asset) &&
+          current.intent.variantId === intent.variantId
+          ? { kind: "ready", ticket: current.ticket, intent }
+          : { kind: "loading", intent },
+      );
+      void reconcile();
+    },
+    [reconcile],
+  );
+
+  const stopIfCurrent = useCallback(
+    (intent: PreviewIntent | null) => {
+      if (intent && wanted.current !== intent) return;
+      reserved.current = null;
+      wanted.current = null;
+      setPreview(null);
+      void reconcile();
+    },
+    [reconcile],
+  );
   const stop = useCallback(() => stopIfCurrent(null), [stopIfCurrent]);
 
-  useEffect(() => () => {
-    wanted.current = null;
-    void reconcile();
-  }, [reconcile]);
+  useEffect(
+    () => () => {
+      wanted.current = null;
+      void reconcile();
+    },
+    [reconcile],
+  );
 
-  return { preview, play, stop, stopIfCurrent };
+  return { preview, reserve, play, stop, stopIfCurrent };
 }
 
 export function preparePreview(asset: AssetRef) {
-  return invoke<"ready" | "busy" | "unavailable">("prepare_preview", { ...asset })
-    .catch(() => "unavailable" as const);
+  return invoke<"ready" | "busy" | "unavailable">("prepare_preview", { ...asset }).catch(
+    () => "unavailable" as const,
+  );
 }
 
 export function readAssetDetails(asset: AssetRef) {
@@ -189,10 +217,7 @@ export async function loadCustomNames(): Promise<Record<string, string>> {
   }
 }
 
-export async function saveCustomName(
-  id: string,
-  name: string,
-): Promise<Record<string, string>> {
+export async function saveCustomName(id: string, name: string): Promise<Record<string, string>> {
   if (isTauri()) {
     return invoke<Record<string, string>>("save_custom_name", { id, name });
   }

@@ -1,6 +1,6 @@
 [package]
 name = "personal-design-studio"
-version = "0.1.0"
+version = "0.2.0"
 description = "A Swiss-style Windows desktop shell for curating, previewing, and reusing UI/UX design assets."
 license = "MIT"
 edition = "2021"
@@ -17,15 +17,17 @@ futures-util = { version = "=0.3.34", default-features = false, features = ["std
 httpdate = "=1.0.3"
 keyring = { version = "=3.6.3", default-features = false, features = ["windows-native"] }
 reqwest = { version = "=0.12.28", default-features = false, features = ["json", "rustls-tls-native-roots"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 sha2 = "=0.10.9"
 tauri = { version = "=2.9.5", features = [] }
 tauri-plugin-single-instance = "=2.3.6"
 tempfile = "=3.27.0"
-tokio = { version = "=1.54.1", features = ["net", "sync", "time"] }
+tokio = { version = "=1.54.1", features = ["net", "sync", "time", "process", "io-util", "macros"] }
 uuid = { version = "=1.29.3", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "=0.38.2"
 windows-core = "=0.61.2"
+windows = {version = "=0.61.3", features = ["Win32_System_Com_StructuredStorage"] }

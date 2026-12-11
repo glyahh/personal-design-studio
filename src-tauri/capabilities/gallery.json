@@ -1,9 +1,26 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "gallery",
-  "description": "Read the catalog and control the selected memory preview in the local gallery window",
-  "windows": ["main"],
+  "description": "Manage the local library and isolated previews from the Studio window",
+  "windows": [
+    "main"
+  ],
   "permissions": [
+    "allow-capture-studio",
+    "allow-export-package",
+    "allow-load-reference",
+    "allow-sync-library",
+    "allow-resolve-conflict",
+    "allow-generate-component",
+    "allow-save-model-key",
+    "allow-cancel-generation",
+    "allow-read-library",
+    "allow-save-record",
+    "allow-read-package",
+    "allow-preview-draft",
+    "allow-save-setting",
+    "allow-read-setting",
+    "allow-migrate-catalog",
     "allow-read-catalog",
     "allow-load-catalog",
     "allow-open-preview",

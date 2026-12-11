@@ -28,10 +28,10 @@
 
 - **原生透明边框 Windows 桌面壳** — 基于 Tauri 2 与 Windows DWM（`DWMWA_BORDER_COLOR` 透明边框 + Windows 11 原生圆角），融合 Windows 原生最小化/最大化/关闭按钮；底层禁用 WebView2 浏览器右键菜单、缩放、状态栏与网页快捷键，呈现纯粹桌面软件体验。
 - **Swiss Style × Creative Studio UI** — 暖白（`#F7F6F2`）、炭黑（`#171615`）、克制细线与低饱和砖红（`#B85648`）唯一强调色，搭配支持折叠与自由调宽的三栏创意工作室布局。
-- **交互式 WebGL 欢迎页** — 启动即进入光学居中的瑞士欢迎页，背景运行自定义 GLSL `GlyphBackground` 字符云着色器，支持鼠标墨迹追踪与点击双波纹扩散。
-- **零落盘内存沙箱实时预览** — 按需从 GitHub 固定提交拉取素材资源到内存，经 SHA-256 校验后由本地动态环回 Axum 服务提供给隔离 `sandbox="allow-scripts"` iframe 运行，彻底阻断外网请求且不污染磁盘。
-- **Notion 索引 + GitHub 固定版本存储** — Notion 仅作为轻量元数据索引，源码、离线预览产物与完整性清单固定在自有 GitHub 仓库的指定 Commit SHA，不硬编码任何个人数据。
-- **Agent 复用指令与就地重命名** — 支持桌面/平板/移动三视口切换、动效一键重置、全屏预览、卡片真实封面加载、右键原生菜单、就地手动重命名以及一键复制结构化 Agent 复用指令。
+- **组件库首页** 支持悬停预览、逐款复制和左侧贴边导航。左上角可固定导航，房屋图标打开 WebGL 欢迎页。
+- **本地素材库** 将目录保存在 AppData 下的 SQLite 数据库，素材包按 SHA-256 存储。收集入口支持链接、图片、HTML、静态目录和 ZIP。
+- **迁移与同步** 首次读取已配置的 Notion 目录，按固定 GitHub 提交导入素材。云朵按钮可以重新导入、管理后台同步和处理冲突。
+- **独立 Agent 页** 支持离线直接编辑 HTML 和调色，也能通过已安装并登录的 Codex CLI、本机 Ollama 或 OpenAI API 制作组件。确认后另存，保留原件。
 
 <div align="center">
   <img src="./docs/assets/welcome.png" alt="Personal Design Studio — WebGL 字符云欢迎页" width="100%" />
@@ -41,7 +41,7 @@
 
 ## 架构概览
 
-项目将 **元数据索引**、**不可变资产仓库** 与 **本地桌面展示壳** 彻底解耦，实现轻量、高安全、零落盘的素材管理体验：
+运行时从本地素材库读取组件。后台同步单独运行。
 
 ```mermaid
 flowchart LR
@@ -52,7 +52,7 @@ flowchart LR
 
   subgraph Rust["Tauri 2 + Rust 核心"]
     Config["studio-config.json / 环境变量"]
-    Keyring["Windows 凭据管理器<br/>(只读令牌隔离)"]
+    Keyring["Windows 凭据管理器<br/>(按仓库授权)"]
     Axum["内存环回 Axum 服务<br/>(SHA-256 完整性校验)"]
     Guard["WebView2 安全边界防护<br/>(InPrivate / 零外网请求)"]
   end
@@ -66,8 +66,10 @@ flowchart LR
   Config --> Rust
   Keyring --> Notion
   Keyring --> GitHub
-  Notion -->|目录 JSON| Gallery
-  GitHub -->|校验后字节流| Axum
+  Notion -->|旧库导入| Library[SQLite 与本地素材包]
+  Library --> Gallery
+  GitHub <--> Library
+  Library --> Axum
   Axum -->|no-store 环回| Guard
   Guard --> Workbench
 ```
@@ -108,14 +110,18 @@ $env:STUDIO_NOTION_DATA_SOURCE_ID = "00000000-0000-0000-0000-000000000000"
 $env:STUDIO_ASSETS_REPOSITORY = "your-org/your-design-assets"
 ```
 
-### 3. 在 Windows 凭据管理器写入只读令牌
+### 3. 按需配置 Windows 凭据管理器
 
 客户端绝不在源码或明文配置文件中保存任何密钥。请在 **Windows 凭据管理器 → 普通凭据** 中添加以下两项：
 
 | 凭据目标名（Target） | 用户名 | 密码内容 |
 | --- | --- | --- |
 | `PersonalDesignStudio.Notion` | `studio` | 具备只读权限的 Notion Integration Token |
-| `PersonalDesignStudio.GitHub` | `studio` | 仅限目标资产仓库 `Contents: Read-only` 的 GitHub Fine-grained PAT |
+| `PersonalDesignStudio.GitHub` | `studio` | 限定素材仓库，拉取用 Contents 只读，双向同步用 Contents 读写 |
+
+在云朵菜单选择双向同步，并在目标素材的更多菜单选择「加入同步」。客户端每 15 分钟、联网后或编辑共享条目后检查同步，在素材仓库默认分支的 studio-library/v1/ 下按条目保存版本。原始任务和草稿留在本机。
+
+Agent 默认使用 Codex CLI。模型设置可改用本机 Ollama 端口或 OpenAI API，API 密钥保存在 Windows 凭据管理器。选择远端生成时，确认框会列出本次输入。可通过「编辑 HTML」直接试跑自包含组件。
 
 ### 4. 开发运行与打包
 
@@ -201,7 +207,7 @@ assets/<slug>/
 
 ## 安全与隔离设计
 
-- **素材不落盘**：封面与预览资源仅驻留有上限的内存空间（总预算 ≤ 128 MiB），响应头强制 `Cache-Control: no-store`。
+- **离线预览** 已收录素材保存在本机。预览继续使用单会话沙箱，每个包的预览文件总量上限为 128 MiB。
 - **InPrivate 沙箱 WebView2**：无痕会话运行，禁用宿主对象、下载、浏览器快捷键与默认右键菜单。
 - **严格网络围栏**：仅放行应用本体 Origin、Tauri IPC、`data:image/*` 以及当前唯一激活的环回预览路径，其余一切外部请求直接返回 `403 Forbidden`，并在文档创建阶段屏蔽 WebRTC / WebTransport。
 - **端到端摘要校验**：每个预览文件进入内存前均校验字节长度与 SHA-256，防止篡改或路径穿越。

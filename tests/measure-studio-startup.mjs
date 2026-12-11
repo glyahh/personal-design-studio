@@ -39,11 +39,16 @@ function readInteraction(socket) {
   const expression = `(() => {
     const button = document.querySelector('button[data-category="external"]');
     if (!button) return false;
+    const nav = document.querySelector('[aria-controls="library-navigation"]');
+    if (!nav) return false;
+    if (nav.getAttribute("aria-pressed") !== "true") { globalThis.__studioOpenedNav = true; nav.click(); return false; }
     if (!globalThis.__studioMeasureClicked) {
       globalThis.__studioMeasureClicked = true;
       button.click();
     }
-    return document.querySelector('h1')?.textContent === '外部资源库';
+    const ready = document.querySelector('h1')?.textContent === '外部资源库';
+    if (ready && globalThis.__studioOpenedNav) nav.click();
+    return ready;
   })()`;
   return new Promise((resolve, reject) => {
     let id = 0;

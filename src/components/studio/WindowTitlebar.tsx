@@ -1,12 +1,25 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { House, PanelLeft, PanelRight, RefreshCw } from "lucide-react";
+import {
+  ArrowLeft,
+  Cloud,
+  House,
+  PanelLeft,
+  PanelRight,
+  RefreshCw,
+  WandSparkles,
+} from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 
 interface WindowTitlebarProps {
   sidebarCollapsed: boolean;
+  pinned: boolean;
+  agent: boolean;
+  onAgent: () => void;
+  onSync: () => void;
+  pending: boolean;
   inspectorCollapsed: boolean;
   homeMode: boolean;
   canRefresh: boolean;
@@ -26,6 +39,11 @@ const ICON_SPRING = {
 
 export function WindowTitlebar({
   sidebarCollapsed,
+  pinned,
+  agent,
+  onAgent,
+  onSync,
+  pending,
   inspectorCollapsed,
   homeMode,
   canRefresh,
@@ -71,7 +89,9 @@ export function WindowTitlebar({
 
   const minimizeWindow = () => {
     if (!isTauri()) return;
-    void getCurrentWindow().minimize().catch(() => undefined);
+    void getCurrentWindow()
+      .minimize()
+      .catch(() => undefined);
   };
 
   const toggleMaximizeWindow = () => {
@@ -85,26 +105,33 @@ export function WindowTitlebar({
 
   const closeWindow = () => {
     if (!isTauri()) return;
-    void getCurrentWindow().close().catch(() => undefined);
+    void getCurrentWindow()
+      .close()
+      .catch(() => undefined);
   };
 
   return (
     <header className="studio-titlebar" data-tauri-drag-region>
       <div className="studio-titlebar-left">
         <motion.button
+          hidden={agent}
           type="button"
-          className="titlebar-tool-btn"
+          className={cn("titlebar-tool-btn", pinned && "is-active")}
           whileHover={{ scale: 1.08 }}
           whileTap={{ scale: 0.9 }}
           transition={ICON_SPRING}
           onClick={onToggleSidebar}
-          aria-label={sidebarCollapsed ? "展开导航" : "折叠导航"}
-          title={sidebarCollapsed ? "展开导航" : "折叠导航"}
+          aria-controls="library-navigation"
+          aria-pressed={pinned}
+          aria-expanded={!sidebarCollapsed}
+          aria-label={pinned ? "取消固定左侧导航" : "固定左侧导航"}
+          title={pinned ? "取消固定左侧导航" : "固定左侧导航"}
         >
           <PanelLeft size={15} strokeWidth={1.65} aria-hidden="true" />
         </motion.button>
         <motion.button
           type="button"
+          hidden={agent}
           className={cn("titlebar-tool-btn", homeMode && "is-active")}
           whileHover={{ scale: 1.08 }}
           whileTap={{ scale: 0.9 }}
@@ -116,7 +143,7 @@ export function WindowTitlebar({
           <House size={15} strokeWidth={1.65} aria-hidden="true" />
         </motion.button>
         <span className="studio-titlebar-name" data-tauri-drag-region>
-          Personal Design Studio
+          <span className="studio-mark" aria-hidden="true" /> Personal Design Studio
         </span>
       </div>
 
@@ -127,7 +154,28 @@ export function WindowTitlebar({
       />
 
       <div className="studio-titlebar-right">
-        {canRefresh && (
+        <button
+          className={cn("titlebar-tool-btn", pending && "is-active")}
+          aria-label="同步设置"
+          title="同步设置"
+          onClick={onSync}
+        >
+          <Cloud size={16} />
+        </button>
+        <button className="studio-agent-link" onClick={onAgent}>
+          {agent ? (
+            <>
+              <ArrowLeft size={15} />
+              组件库
+            </>
+          ) : (
+            <>
+              <WandSparkles size={15} />
+              Agent
+            </>
+          )}
+        </button>
+        {canRefresh && !agent && (
           <motion.button
             type="button"
             className="titlebar-tool-btn"
@@ -153,6 +201,7 @@ export function WindowTitlebar({
           whileHover={{ scale: 1.08 }}
           whileTap={{ scale: 0.9 }}
           transition={ICON_SPRING}
+          hidden={agent}
           onClick={onToggleInspector}
           aria-label={inspectorCollapsed ? "展开预览" : "折叠预览"}
           title={inspectorCollapsed ? "展开预览" : "折叠预览"}

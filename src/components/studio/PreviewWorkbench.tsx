@@ -99,7 +99,7 @@ export function buildAgentInstruction(
   if (item.originalUrl) {
     lines.push(`出处：${item.originalUrl}`);
   }
-  lines.push(`Notion：${item.notionUrl}`);
+  if(item.notionUrl) lines.push(`Notion：${item.notionUrl}`);
   return lines.join("\n");
 }
 
@@ -183,6 +183,17 @@ export function PreviewWorkbench({
   const itemId = item?.id;
   const versionKey = canPreview ? item?.versionKey : null;
   const variantId = selectedVariant?.id;
+  const variantTimer = useRef<number>(undefined);
+  const cancelVariantHover = () => window.clearTimeout(variantTimer.current);
+
+  useEffect(() => {
+    window.addEventListener("blur", cancelVariantHover);
+    return () => {
+      window.removeEventListener("blur", cancelVariantHover);
+      cancelVariantHover();
+    };
+  }, [itemId, versionKey, variantId]);
+
   const snippetIdentity = itemId && versionKey && variantId
     ? JSON.stringify([itemId, versionKey, variantId]) : null;
   const currentSnippet = snippetIdentity && snippet?.identity === snippetIdentity
@@ -467,7 +478,22 @@ export function PreviewWorkbench({
                     className="workbench-variant-option"
                     key={variant.id}
                     aria-pressed={variant.id === variantId}
-                    onClick={() => onSelectVariant(variant)}
+                    onPointerEnter={(event) => {
+                      cancelVariantHover();
+                      if (event.pointerType !== "mouse" || event.buttons || variant.id === variantId) return;
+                      const button = event.currentTarget;
+                      variantTimer.current = window.setTimeout(() => {
+                        if (button.matches(":hover") && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+                          onSelectVariant(variant);
+                        }
+                      }, 280);
+                    }}
+                    onPointerLeave={cancelVariantHover}
+                    onPointerCancel={cancelVariantHover}
+                    onClick={() => {
+                      cancelVariantHover();
+                      onSelectVariant(variant);
+                    }}
                   >
                     {variant.label}
                   </button>
@@ -778,7 +804,8 @@ export function PreviewWorkbench({
                     <span>{item.rating}</span>
                   </div>
                 )}
-                <div className="detail-row">
+                {item.review&&<div className="detail-row"><span>对照记录</span><span>{item.review.reference} {item.review.note|| (item.review.checked?"已确认":"待核验")}</span></div>}
+                {item.notionUrl&&<div className="detail-row">
                   <span>Notion</span>
                   <button
                     type="button"
@@ -794,7 +821,7 @@ export function PreviewWorkbench({
                       <Copy size={12} strokeWidth={1.7} aria-hidden="true" />
                     )}
                   </button>
-                </div>
+                </div>}
                 {item.originalUrl && (
                   <div className="detail-row">
                     <span>出处</span>

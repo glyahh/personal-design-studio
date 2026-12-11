@@ -135,14 +135,12 @@ try {
     }
   }
   assert.ok(foundStudio, `Edge WebDriver did not attach to the Studio page (${visited.join(", ")})`);
-  const welcomeHeading = await session.$("h1");
-  await welcomeHeading.waitForDisplayed();
-  assert.match(await welcomeHeading.getText(), /Personal\s+Design Studio/);
-  const enterBtn = await session.$('button[data-enter-gallery="true"]');
-  await enterBtn.waitForDisplayed();
-  await enterBtn.click();
   const heading = await session.$("h1");
-  await session.waitUntil(async () => (await heading.getText()) === "全部素材", { timeout: 10_000 });
+  await heading.waitForDisplayed();
+  assert.equal(await heading.getText(), "组件库");
+  const navigation = await session.$('[aria-controls="library-navigation"]');
+  const openedForTest = await navigation.getAttribute("aria-pressed") !== "true";
+  if (openedForTest) await navigation.click();
   if (process.env.STUDIO_EXPECT_CONNECTION_STATUS) {
     const status = await session.$('[role="status"]');
     await session.waitUntil(async () => (await status.getText()) === process.env.STUDIO_EXPECT_CONNECTION_STATUS);
@@ -151,6 +149,7 @@ try {
   assert.equal(await (await session.$('button[data-category="external"]')).isDisplayed(), true);
   await (await session.$('button[data-category="external"]')).click();
   assert.equal(await heading.getText(), "外部资源库");
+  if (openedForTest) await navigation.click();
   await assertUnlistedFrameIsBlocked(session);
 } finally {
   try {
