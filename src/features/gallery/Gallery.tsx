@@ -338,6 +338,11 @@ export function Gallery() {
     }
     return map;
   }, [activeItems]);
+  const categoryRows = categories.map((entry) => ({
+    entry,
+    count: categoryCounts.get(entry.id) ?? 0,
+    active: !trash && entry.id === category.id,
+  }));
 
   const categoryItems = useMemo(
     () => activeItems.filter((item) => belongsToCategory(item, category)),
@@ -880,40 +885,34 @@ export function Gallery() {
                 aria-hidden={sidebarCollapsed || undefined}
               >
                 <nav className="studio-nav" aria-label="素材分类">
-                  {categories.map((entry) => {
-                    const active = !trash && entry.id === category.id;
-                    const count = categoryCounts.get(entry.id) ?? 0;
-                    return (
-                      <motion.button
-                        key={entry.id}
-                        type="button"
-                        className={cn("studio-nav-item", active && "is-active")}
-                        data-category={entry.id}
-                        aria-label={entry.label}
-                        aria-current={active ? "page" : undefined}
-                        whileTap={{ scale: 0.98 }}
-                        transition={SPRING_BOUNCY}
-                        onClick={() => handleSelectCategory(entry)}
-                      >
-                        {active && (
-                          <motion.span
-                            layoutId="nav-active-pill"
-                            className="studio-nav-pill"
-                            transition={SPRING_BOUNCY}
-                          />
-                        )}
-                        <span className="studio-nav-icon">
-                          <entry.Icon size={15} strokeWidth={1.7} aria-hidden="true" />
-                        </span>
-                        <span className="studio-nav-label">{entry.label}</span>
-                        {(catalog.kind === "ready" || library) && (
-                          <span className="studio-nav-count" aria-hidden="true">
-                            {count}
-                          </span>
-                        )}
-                      </motion.button>
-                    );
-                  })}
+                  {categoryRows.map(({ entry, count, active }) => (
+                    <motion.button
+                      key={entry.id}
+                      type="button"
+                      className={cn("studio-nav-item", active && "is-active")}
+                      data-category={entry.id}
+                      aria-label={entry.label}
+                      aria-current={active ? "page" : undefined}
+                      whileTap={{ scale: 0.98 }}
+                      transition={SPRING_BOUNCY}
+                      onClick={() => handleSelectCategory(entry)}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="nav-active-pill"
+                          className="studio-nav-pill"
+                          transition={SPRING_BOUNCY}
+                        />
+                      )}
+                      <span className="studio-nav-icon">
+                        <entry.Icon size={15} strokeWidth={1.7} aria-hidden="true" />
+                      </span>
+                      <span className="studio-nav-label">{entry.label}</span>
+                      <span className="studio-nav-count" aria-hidden="true">
+                        {count}
+                      </span>
+                    </motion.button>
+                  ))}
                 </nav>
 
                 {catalog.kind === "local" && !library && (
@@ -932,19 +931,29 @@ export function Gallery() {
                     <h1>{trash ? "废纸篓" : category.id === "all" ? "组件库" : category.label}</h1>
                     <span>{String(filteredItems.length).padStart(2, "0")}</span>
                   </div>
-                  <nav className="library-tabs" aria-label="浏览分类">
-                    {([categories[0], categories[2], categories[1], categories[7]] as const).map(
-                      (c) => (
+                  {!nav.pin && (
+                    <nav
+                      className="library-tabs"
+                      aria-label="浏览分类"
+                      aria-hidden={nav.open || undefined}
+                      inert={nav.open}
+                    >
+                      {categoryRows.map(({ entry, count, active }) => (
                         <button
-                          key={c.id}
-                          aria-pressed={!trash && category.id === c.id}
-                          onClick={() => handleSelectCategory(c)}
+                          key={entry.id}
+                          type="button"
+                          aria-label={entry.label}
+                          aria-pressed={active}
+                          onClick={() => handleSelectCategory(entry)}
                         >
-                          {c.id === "all" ? "全部" : c.id === "external" ? "参考" : c.label}
+                          {entry.label}
+                          <span className="studio-nav-count" aria-hidden="true">
+                            {count}
+                          </span>
                         </button>
-                      ),
-                    )}
-                  </nav>
+                      ))}
+                    </nav>
+                  )}
                 </div>
                 {catalog.kind === "failed" && (
                   <div className="sync-alert">

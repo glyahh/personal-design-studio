@@ -73,6 +73,7 @@
 }
 .library-mast {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 15px;
@@ -89,6 +90,18 @@
 .library-mast > div {
   align-items: baseline;
   gap: 12px;
+  min-width: 0;
+}
+.library-mast h1 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.library-mast .library-tabs[aria-hidden="true"] {
+  visibility: hidden;
+}
+.library-mast .library-tabs button {
+  white-space: nowrap;
 }
 .library-mast h1,
 .studio-agent h1 {
@@ -528,7 +541,6 @@
     grid-template-columns: 1fr;
   }
   .library-mast {
-    flex-wrap: wrap;
     gap: 9px;
   }
   .library-tabs button {
