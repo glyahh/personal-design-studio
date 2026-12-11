@@ -388,9 +388,6 @@
 .studio-agent input[type="range"] {
   accent-color: var(--brick);
 }
-.library-sheet textarea {
-  resize: vertical;
-}
 .library-sheet label {
   display: grid;
   gap: 6px;
@@ -478,13 +475,8 @@
   padding: 12px;
   min-width: 0;
 }
-.composer:focus-within {
-  outline: 2px solid var(--brick);
-}
 .composer textarea {
-  resize: vertical;
   background: transparent;
-  outline: none;
   width: 100%;
   min-height: 95px;
   line-height: 1.6;

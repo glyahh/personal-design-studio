@@ -199,9 +199,6 @@ export function SyncPanel({
             <option value="both">双向同步已加入的素材</option>
           </select>
         </label>
-        <p className="library-muted">
-          只上传在素材菜单里选择「加入同步」的内容。双向同步需要素材仓库写权限。
-        </p>
         <p>
           {library?.lastSync
             ? "上次同步 " + new Date(library.lastSync).toLocaleString()
