@@ -6,6 +6,8 @@
 | --- | --- |
 | 普通启动打开欢迎页，搜索和八个分类都能进入组件库。 | `Gallery.tsx` 统一选择视图。`tests/gallery.spec.ts` 验证启动、搜索和直接访问。`tests/desktop.e2e.mjs` 从 Windows 欢迎页进入组件库。 |
 | 左栏默认展开，保留用户主动收起的选择。素材标签只用于搜索，不增加导航项。 | 欢迎页和左栏共用 `categories`。`library.rs` 的 `navigation_starts_pinned_and_remembers_unpinning`、`tests/gallery.spec.ts` 的侧栏和标签测试。 |
+| 左栏固定或贴边展开时隐藏右上分类。收起后显示相同的八类、数量和选中项。 | 两处共用 `Gallery.tsx` 的 `categoryRows`，用 `nav.open` 判断可见性。`tests/gallery.spec.ts` 的 `category navigation swaps` 检查互斥、顺序、计数、选择和布局。 |
+| 标题栏只保留控件和拖动区，产品大标题留在欢迎页。 | `tests/gallery.spec.ts` 的 `titlebar omits branding` 检查标题栏和欢迎页。 |
 | 文本框无拖柄，鼠标点击不出现整圈描边，键盘操作保留焦点反馈。设置页不常驻使用教程。 | 共用 `src/studio.css`。`tests/studio.spec.ts` 验证鼠标、键盘、模型设置和同步面板。 |
 | 应用微调后，数值、当前预览和历史版本一致。重复应用不叠加。 | `AgentPage.tsx` 的 `ToneControls` 从当前版本的 HTML 读取参数。`tests/studio.spec.ts` 比对滑块输出与实际滤镜，并验证重新打开、切换版本和恢复原色。 |
 
