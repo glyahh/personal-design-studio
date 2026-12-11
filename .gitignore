@@ -85,6 +85,7 @@
 !/src/features/gallery/studio-library.css
 
 !/src/features/gallery/sync/
+!/src/features/gallery/sync/Skyline.tsx
 !/src/features/gallery/sync/Status.tsx
 !/src/features/gallery/sync/SyncPanel.tsx
 !/src/features/gallery/sync/github.svg
