@@ -643,3 +643,52 @@ test("local tickets are released on leave and do not play before the dwell", asy
   await expect(card.locator("iframe")).toHaveCount(0);
   await expect(page.locator("html")).toHaveAttribute("data-closed", "2");
 });
+
+test("titlebar omits branding while welcome keeps the product title", async ({ page }) => {
+  await page.goto("/");
+  const bar = page.locator(".studio-titlebar");
+  await expect(page.getByRole("heading", { name: /Personal Design Studio/i })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "进入画廊" })).toBeVisible();
+  await expect(bar).not.toContainText("Personal Design Studio");
+  await expect(bar.locator(".studio-mark, .studio-titlebar-name")).toHaveCount(0);
+  await expect(bar.locator("[data-tauri-drag-region].studio-titlebar-drag")).toBeVisible();
+});
+
+test("category navigation swaps on pin and peek without losing counts or selection", async ({ page }) => {
+  await mockDesktop(page, "hover");
+  await enterLibrary(page);
+  const pin = page.locator('[aria-controls="library-navigation"]');
+  const side = page.getByRole("navigation", { name: "素材分类" });
+  const top = page.getByRole("navigation", { name: "浏览分类" });
+  await expect(side).toBeVisible();
+  await expect(top).toBeHidden();
+  const labels = ["全部素材", "动效", "组件", "页面", "设计系统", "视觉特效", "收藏", "外部资源库"];
+  const counts = [2, 1, 1, 0, 0, 0, 0, 0];
+  const expected = labels.map((label, i) => label + counts[i]);
+  const rows = (nav: Locator) => nav.getByRole("button").evaluateAll((nodes) =>
+    nodes.map((el) => el.textContent?.replace(/\s/g, "")),
+  );
+  await expect.poll(() => rows(side)).toEqual(expected);
+  await side.getByRole("button", { name: "动效", exact: true }).click();
+  await pin.click();
+  await expect(top).toBeVisible();
+  await expect.poll(() => rows(top)).toEqual(expected);
+  await expect(top.getByRole("button", { name: "动效", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await top.getByRole("button", { name: "组件", exact: true }).click();
+  await expect(page.locator("article.asset-card")).toHaveText(/玻璃材质/);
+  await page.setViewportSize({ width: 900, height: 720 });
+  await page.mouse.move(450, 70);
+  const grid = page.locator(".gallery-scroll");
+  const initial = await grid.boundingBox();
+  await page.mouse.move(1, 145);
+  await expect(side).toBeVisible();
+  await expect(top).toBeHidden();
+  await expect(side.locator('[aria-current="page"]')).toHaveAccessibleName("组件");
+  expect(await grid.boundingBox()).toEqual(initial);
+  await page.mouse.move(550, 130);
+  await expect(top).toBeVisible();
+  await expect(top.getByRole("button", { name: "组件", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await pin.click();
+  await expect(side).toBeVisible();
+  await expect(top).toBeHidden();
+});
