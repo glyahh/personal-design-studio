@@ -26,7 +26,6 @@
     "allow-preview-draft",
     "allow-save-setting",
     "allow-read-setting",
-    "allow-migrate-catalog",
     "allow-read-catalog",
     "allow-load-catalog",
     "allow-open-preview",

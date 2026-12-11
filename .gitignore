@@ -61,6 +61,7 @@
 !/src/components/studio/
 !/src/components/studio/AssetCover.tsx
 !/src/components/studio/AssetSpecimenCover.tsx
+!/src/components/studio/FailureNotice.tsx
 !/src/components/studio/PreviewWorkbench.tsx
 !/src/components/studio/StudioContextMenu.tsx
 !/src/components/studio/StudioHome.tsx

@@ -1,3 +1,4 @@
+import { FailureNotice, reportFailure } from "@/components/studio/FailureNotice";
 import {
   Blend,
   Bookmark,
@@ -54,7 +55,7 @@ import { StudioSelect } from "@/components/studio/StudioSelect";
 import { WindowTitlebar } from "@/components/studio/WindowTitlebar";
 import { GlyphBackground } from "@/components/ui/backgrounds-glyph";
 import { cn } from "@/lib/utils";
-import { useCatalog, message, type CatalogItem } from "./catalog";
+import { useCatalog, type CatalogItem } from "./catalog";
 import { useNavigation } from "./navigation";
 import { componentCode, readFiles, decode } from "./packages";
 import { Collect, imageData, Sheet } from "./LibraryTools";
@@ -166,7 +167,7 @@ function CardPreview({ preview, title }: { preview: PreviewState; title: string 
   }
   return (
     <div className="stage-message" role="status">
-      {preview.kind === "loading" ? "正在加载…" : preview.message}
+      {preview.kind === "loading" ? "正在加载…" : "预览失败"}
     </div>
   );
 }
@@ -379,12 +380,12 @@ export function Gallery() {
     const trimmed = nextName.trim();
     const local = library?.items.find((row) => row.id === id);
     if (original.revision !== local?.revision) {
-      setToast("素材已更新，请核对后再重命名");
+      reportFailure("素材已更新", "请核对后再重命名");
       return;
     }
     if (local) {
       if (trimmed && trimmed !== local.name)
-        void save({ ...local, name: trimmed }).catch((e) => setToast(message(e)));
+        void save({ ...local, name: trimmed }).catch((e) => reportFailure("操作失败", e));
       return;
     }
     setCustomNames((prev) => {
@@ -417,18 +418,12 @@ export function Gallery() {
 
   const assetsAuthorized = !!library || catalog.snapshot?.authorized === true;
   const activeItems = useMemo(() => {
-    const locals = library?.items ?? [];
-    const localIds = new Set(locals.map((x) => x.id));
-    const remote = library?.migrationDone
-      ? []
-      : (catalog.snapshot?.items ?? [])
-          .filter((x) => !localIds.has(x.id))
-          .map((x) => (catalog.snapshot?.authorized ? x : { ...x, versionKey: null }));
-    return [...locals, ...remote].filter(
-      (item) => item.status !== "淘汰" && !!item.trashed === trash,
+    const items = library?.items ?? (catalog.snapshot?.items ?? []).map((x) =>
+      catalog.snapshot?.authorized ? x : { ...x, versionKey: null },
     );
-  }, [library?.items, library?.migrationDone, catalog.snapshot, trash]);
-  const handleError = (e: unknown) => setToast(message(e));
+    return items.filter((item) => item.status !== "淘汰" && !!item.trashed === trash);
+  }, [library?.items, catalog.snapshot, trash]);
+  const handleError = (e: unknown) => reportFailure("操作失败", e);
   const toggleItem = (item: CatalogItem, changes: Partial<CatalogItem>) => {
     void save({ ...item, ...changes }).catch(handleError);
   };
@@ -533,7 +528,10 @@ export function Gallery() {
         if (active) setAssetDetails({ asset, result: { variants } });
       },
       (error: unknown) => {
-        if (active) setAssetDetails({ asset, result: { error: assetErrorMessage(error) } });
+        if (active) {
+          reportFailure("读取失败", assetErrorMessage(error));
+          setAssetDetails({ asset, result: { error: assetErrorMessage(error) } });
+        }
       },
     );
     return () => {
@@ -712,20 +710,6 @@ export function Gallery() {
     });
     showPreview(selectedItem, cardPreview ? "card" : "workbench", variant.id);
   };
-
-  const cloudLabel =
-    catalog.kind === "ready"
-      ? "已连接 Notion"
-      : catalog.kind === "loading"
-        ? "同步中…"
-        : catalog.kind === "failed"
-          ? catalog.message
-          : "未连接云端";
-  const syncDate = catalog.snapshot ? new Date(catalog.snapshot.syncedAt) : null;
-  const lastSync =
-    syncDate && Number.isFinite(syncDate.getTime())
-      ? syncDate.toLocaleString("zh-CN", { dateStyle: "short", timeStyle: "short" })
-      : null;
 
   const handleEnterFromHome = (categoryId: string, initialQuery?: string) => {
     const found = categories.find((entry) => entry.id === categoryId) ?? categories[0];
@@ -921,6 +905,7 @@ export function Gallery() {
   );
   return (
     <div className="studio-shell studio-library">
+      <FailureNotice />
       <WindowTitlebar
         sidebarCollapsed={sidebarCollapsed}
         inspectorCollapsed={inspectorCollapsed}
@@ -929,13 +914,13 @@ export function Gallery() {
         agent={agent}
         syncOpen={panel === "sync"}
         syncPhase={store.sync.view.phase}
-        pending={!!store.notice}
+        pending={store.hasError}
         onSync={() => setPanel("sync")}
         onAgent={() => {
           if (agent) location.hash = "/library";
           else edit();
         }}
-        canRefresh={catalog.kind !== "local" && !library?.migrationDone}
+        canRefresh={catalog.kind !== "local" && !library}
         refreshing={catalog.kind === "loading"}
         onToggleSidebar={() => {
           if (homeMode) handleSelectCategory(categories[0]);
@@ -1035,7 +1020,7 @@ export function Gallery() {
                   <div className="studio-sidebar-footer">
                     <div className="studio-cloud-status" role="status" data-state={catalog.kind}>
                       <CloudOff size={14} aria-hidden="true" />
-                      <span>{cloudLabel}</span>
+                      <span>未连接云端</span>
                     </div>
                   </div>
                 )}
@@ -1051,13 +1036,6 @@ export function Gallery() {
                     <CategorySwitcher rows={categoryRows} onSelect={handleSelectCategory} />
                   )}
                 </div>
-                {catalog.kind === "failed" && (
-                  <div className="sync-alert">
-                    <span role="status">{catalog.message}</span>
-                    {lastSync && <span>上次同步 {lastSync}</span>}
-                    <button onClick={refresh}>重试连接</button>
-                  </div>
-                )}
                 <div className="library-bottom">
                   <nav className="library-dock" aria-label="组件库工具">
                     <button

@@ -343,18 +343,6 @@
   top: auto;
   bottom: 100%;
 }
-.sync-alert {
-  font-size: 12px;
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  padding: 0 28px 9px;
-  flex-wrap: wrap;
-  color: var(--muted);
-}
-.sync-alert button {
-  color: var(--studio-accent-hover);
-}
 .studio-library dialog {
   position: fixed;
   inset: 0;
@@ -477,11 +465,6 @@
   font-size: 12px;
   color: var(--muted);
   line-height: 1.6;
-}
-.studio-library [role="alert"] {
-  color: var(--studio-accent-hover);
-  font-size: 13px;
-  overflow-wrap: anywhere;
 }
 .library-toast {
   position: fixed;

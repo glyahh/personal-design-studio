@@ -1,3 +1,4 @@
+import { reportFailure } from "@/components/studio/FailureNotice";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -68,6 +69,10 @@ export function useSync(reload: () => Promise<unknown>, report: (e: unknown) => 
         return;
       latest.current = next;
       setView(next);
+      if (next.phase === "attention" || next.phase === "offline") {
+        const detail = next.error || next.items.find((row) => row.state === "blocked")?.message;
+        if (detail) reportFailure(next.phase === "offline" ? "等待联网" : "同步未完成", detail);
+      }
       if (
         next.phase !== "checking" &&
         next.phase !== "running" &&
