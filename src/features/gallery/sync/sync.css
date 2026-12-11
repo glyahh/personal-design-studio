@@ -87,6 +87,7 @@
     z-index: -1;
   }
   & .endpoint {
+    flex: none;
     width: 56px;
     height: 56px;
     justify-content: center;
@@ -101,42 +102,31 @@
     stroke-width: 1.65;
   }
   & .track {
+    --dot: 2.5px;
     justify-content: space-between;
     position: relative;
-    width: 41%;
+    width: calc(166px + var(--dot));
     height: 22px;
-    margin: 0 10px;
+    margin: 0 calc(12px - var(--dot) / 2);
   }
   & .track i {
-    display: block;
-    width: 4px;
-    height: 4px;
-    background: #ccc6bb;
-    border-radius: 1px;
+    flex: none;
+    width: var(--dot);
+    height: var(--dot);
+    background: #cac4b9;
+    border-radius: 0.54px;
   }
-  & .track em {
+  & .track[data-done="true"] i {
+    background: #c49184;
+    transition: background-color 455ms cubic-bezier(0.33333, 0, 0.66667, 1) 55ms;
+  }
+  & .track canvas {
     position: absolute;
-    left: 0;
-    top: 4px;
-    width: 14px;
-    height: 14px;
-    color: var(--brick);
-    display: grid;
-    grid-template-columns: repeat(2, 5px);
-    grid-template-rows: repeat(2, 5px);
-    gap: 2px;
-    background: #f6f4ef;
-    padding: 1px;
-  }
-  & .track em b {
-    background: currentColor;
-    border-radius: 1px;
-  }
-  & .track em b:nth-child(2) {
-    opacity: 0.55;
-  }
-  & .track em b:nth-child(3) {
-    opacity: 0.78;
+    bottom: 50%;
+    left: calc(var(--dot) / 2);
+    width: calc(100% - var(--dot));
+    aspect-ratio: 166 / 58;
+    pointer-events: none;
   }
   & .cloud {
     color: #88847c;
@@ -566,15 +556,6 @@
   & .toggle[aria-checked="true"] .knob {
     transform: translateX(20px);
   }
-  & .track .filled {
-    background: var(--brick);
-  }
-  & .track em {
-    animation: sync-pass 1160ms linear infinite;
-  }
-  & .track[data-wave="true"] i {
-    animation: sync-wave 2800ms ease-in-out infinite;
-  }
   & .tick {
     animation: sync-enter 260ms var(--ease-swiss);
   }
@@ -706,9 +687,6 @@
       height: 46px;
       width: 46px;
     }
-    & .track {
-      width: 37%;
-    }
     & .asset aside,
     & .meta {
       font-size: 12px;
@@ -734,36 +712,10 @@
     transform: translateX(11px);
   }
 }
-@keyframes sync-wave {
-  0%, 22%, 100% {
-    transform: translateY(0) scale(1);
-  }
-  11% {
-    transform: translateY(-4px) scale(1.6);
-  }
-}
-@keyframes sync-pass {
-  from {
-    left: -7px;
-    opacity: 0;
-  }
-  15%,
-  85% {
-    opacity: 1;
-  }
-  to {
-    left: calc(100% - 7px);
-    opacity: 0;
-    transform: rotate(90deg);
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .studio-library dialog.sync-panel,
   .sync-panel * {
     transition: none !important;
     animation: none !important;
-  }
-  .sync-panel .track em {
-    display: none;
   }
 }

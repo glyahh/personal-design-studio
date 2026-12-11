@@ -17,6 +17,7 @@ import {
 import { useEffect, useState } from "react";
 import type { CatalogItem, useCatalog } from "../catalog";
 import { loadCover } from "../preview";
+import { Skyline } from "./Skyline";
 import { services, type Provider, type SyncView } from "./state";
 import github from "./github.svg";
 import notion from "./notion.svg";
@@ -126,12 +127,10 @@ export function Status({ store, pending, perform, choose, local }: Props) {
     sync: { view, read, accept },
     reload,
   } = store;
-  const { provider, phase, enabled, completed, total } = view;
+  const { provider, phase, enabled } = view;
   const [open, setOpen] = useState(false);
   const busy = phase === "checking" || phase === "running";
   const done = phase === "current" || phase === "folder";
-  const dotCount = 17;
-  const progress = done ? 1 : phase === "running" && total ? completed / total : 0;
   const { icon: Icon, label, meta } = summary(view, local.length);
   const folder = provider === "folder";
   const destination = view.label.replace(/^(GitHub|OneDrive|Notion) · /, "");
@@ -179,26 +178,11 @@ export function Status({ store, pending, perform, choose, local }: Props) {
         <div className="endpoint">
           <Monitor />
         </div>
-        <div
-          className="track"
-          key={done ? `${view.epoch}:${view.seq}` : "active"}
-          data-wave={busy || done}
-        >
-          {Array.from({ length: dotCount }, (_, i) => (
-            <i
-              key={i}
-              className={(i + 1) / dotCount <= progress ? "filled" : ""}
-              style={{ animationDelay: `${i * 65}ms` }}
-            />
+        <div className="track" data-done={done}>
+          {Array.from({ length: 17 }, (_, i) => (
+            <i key={i} />
           ))}
-          {busy && (
-            <em>
-              <b />
-              <b />
-              <b />
-              <b />
-            </em>
-          )}
+          {phase === "running" && <Skyline />}
         </div>
         <div className="endpoint cloud">
           {provider ? <Mark provider={provider} /> : <Cloud />}
