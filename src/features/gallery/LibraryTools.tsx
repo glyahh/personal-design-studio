@@ -1,6 +1,7 @@
+import { reportFailure } from "@/components/studio/FailureNotice";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Archive, CodeXml, FileUp, Folder, Link2, X } from "lucide-react";
-import { message, type SaveItem } from "./catalog";
+import type { SaveItem } from "./catalog";
 import { freshItem, importFiles, packHtml } from "./packages";
 
 export function Sheet({
@@ -61,7 +62,6 @@ export function Collect({
 }) {
   const [mode, choose] = useState<(typeof inputs)[number]["key"]>("link");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const folder = useRef<HTMLInputElement>(null);
   useEffect(() => {
     folder.current?.setAttribute("webkitdirectory", "");
@@ -69,7 +69,6 @@ export function Collect({
   async function submit(form: HTMLFormElement) {
     if (busy) return;
     setBusy(true);
-    setError("");
     try {
       const data = new FormData(form);
       const name = String(data.get("name") || "").trim();
@@ -98,7 +97,7 @@ export function Collect({
       await save(item, pack);
       added(item.id);
     } catch (e) {
-      setError(message(e));
+      reportFailure("保存失败", e);
     } finally {
       setBusy(false);
     }
@@ -121,7 +120,6 @@ export function Collect({
               aria-pressed={mode === key}
               onClick={() => {
                 choose(key);
-                setError("");
               }}
             >
               <Icon size={16} />
@@ -146,7 +144,6 @@ export function Collect({
           />
         )}
         <input name="name" maxLength={120} aria-label="名称" placeholder="名称（可选）" />
-        {error && <p role="alert">{error}</p>}
         <button className="studio-btn-primary" disabled={busy}>
           <Archive size={15} />
           {busy ? "正在保存…" : mode === "link" ? "保存参考" : "保存到组件库"}

@@ -1,3 +1,4 @@
+import { reportFailure } from "@/components/studio/FailureNotice";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useSync } from "./sync/state";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -74,8 +75,6 @@ function loadCatalog(): Promise<CatalogState> {
 
 export interface LibrarySnapshot {
   items: CatalogItem[];
-  migrationDone: boolean;
-  hasLegacy: boolean;
   repository: string | null;
   syncMode: "off" | "pull" | "both";
   lastSync: string | null;
@@ -97,48 +96,36 @@ export function readSetting(key: ReadableSetting) {
   if (!isTauri()) return Promise.resolve(localStorage.getItem("studio." + key));
   return invoke<string | null>("read_setting", { key });
 }
-export function message(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
-}
 export function useCatalog() {
   const [catalog, setCatalog] = useState<CatalogState>({
     kind: isTauri() ? "loading" : "local",
     snapshot: null,
   });
   const [library, setLibrary] = useState<LibrarySnapshot | null>(null);
-  const [notice, setNotice] = useState("");
+  const [hasError, setHasError] = useState(false);
   const generation = useRef(0);
-  const migrating = useRef(false);
   const reload = useCallback(async () => {
     if (!isTauri()) return null;
     const epoch = ++generation.current;
     const local = await invoke<LibrarySnapshot>("read_library");
-    if (epoch === generation.current && local) setLibrary(local);
+    if (epoch === generation.current && local) {
+      setLibrary(local);
+      setHasError(false);
+    }
     return local;
   }, []);
-  const report = useCallback((error: unknown) => setNotice(message(error)), []);
+  const report = useCallback((error: unknown) => {
+    setHasError(true);
+    reportFailure("读取失败", error);
+  }, []);
   const sync = useSync(reload, report);
   const readSync = sync.read;
-  const migrate = useCallback(async () => {
-    if (migrating.current || !isTauri()) return;
-    migrating.current = true;
-    setNotice("");
+  const refresh = useCallback(async () => {
     setCatalog((prev) => ({ kind: "loading", snapshot: prev.snapshot }));
-    try {
-      const result = await loadCatalog();
-      setCatalog(result);
-      if (result.kind === "failed") setNotice(result.message);
-      if (result.kind === "ready") {
-        const missed = await invoke<string[]>("migrate_catalog");
-        await reload();
-        if (missed?.length) setNotice("待下载：" + missed.join("、"));
-      }
-    } catch (e) {
-      setNotice(message(e));
-    } finally {
-      migrating.current = false;
-    }
-  }, [reload]);
+    const result = await loadCatalog();
+    setCatalog(result);
+    if (result.kind === "failed") reportFailure("连接失败", result.message);
+  }, []);
   useEffect(() => {
     let active = true;
     void reload()
@@ -152,16 +139,16 @@ export function useCatalog() {
         if (!active) return;
         if (cached)
           setCatalog((prev) => (prev.kind === "loading" ? { ...prev, snapshot: cached } : prev));
-        void migrate();
+        void refresh();
       })
       .catch((e) => {
-        setNotice(message(e));
+        report(e);
         setCatalog({ kind: "local", snapshot: null });
       });
     return () => {
       active = false;
     };
-  }, [reload, migrate]);
+  }, [reload, refresh, report]);
   const save: SaveItem = useCallback(
     async (item, files, localOnly = false) => {
       const { revision, shared, dirty, conflict, ...entry } = item;
@@ -186,10 +173,8 @@ export function useCatalog() {
     library,
     save,
     reload,
-    migrate,
-    refresh: migrate,
+    refresh,
     sync,
-    notice,
-    setNotice,
+    hasError,
   };
 }

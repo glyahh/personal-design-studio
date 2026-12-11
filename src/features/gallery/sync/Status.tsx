@@ -1,7 +1,9 @@
+import { reportFailure } from "@/components/studio/FailureNotice";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Check,
   ChevronDown,
+  CircleAlert,
   ChevronRight,
   Cloud,
   CloudAlert,
@@ -122,10 +124,7 @@ type Props = {
 export function Status({ store, pending, perform, choose, local }: Props) {
   const {
     sync: { view, read, accept },
-    notice,
     reload,
-    migrate,
-    library,
   } = store;
   const { provider, phase, enabled, completed, total } = view;
   const [open, setOpen] = useState(false);
@@ -232,8 +231,6 @@ export function Status({ store, pending, perform, choose, local }: Props) {
         <div>
           {open && (
             <div className="list">
-              {view.error && <p role="alert">{view.error}</p>}
-              {notice && <p role="alert">{notice}</p>}
               {rows.map((row) => (
                 <div key={row.id}>
                   <div className="asset">
@@ -244,9 +241,17 @@ export function Status({ store, pending, perform, choose, local }: Props) {
                     <aside>
                       {row.state === "verified" && <Check />}
                       {states[row.state]}
+                      {row.state === "blocked" && row.message && (
+                        <button
+                          className="ico"
+                          aria-label={`查看${row.name}的错误`}
+                          onClick={() => reportFailure("同步未完成", row.message)}
+                        >
+                          <CircleAlert />
+                        </button>
+                      )}
                     </aside>
                   </div>
-                  {row.message && <p role="alert">{row.message}</p>}
                   {row.state === "conflict" && (
                     <div className="resolutions">
                       <button
@@ -275,13 +280,11 @@ export function Status({ store, pending, perform, choose, local }: Props) {
                 </div>
               ))}
               <div className="tools">
-                <button
-                  className="quiet"
-                  disabled={pending || !library?.hasLegacy}
-                  onClick={() => void perform(migrate)}
-                >
-                  从 Notion 导入
-                </button>
+                {view.error && !busy && (
+                  <button className="ico" aria-label="查看同步错误" onClick={() => reportFailure("同步未完成", view.error)}>
+                    <CircleAlert />
+                  </button>
+                )}
                 <button
                   className="quiet"
                   disabled={pending || busy || !enabled}

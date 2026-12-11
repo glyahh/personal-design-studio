@@ -632,6 +632,7 @@
     color: var(--grey);
   }
   & .tools {
+    justify-content: flex-end;
     border-top: 1px solid var(--line);
     padding-top: 8px;
     margin: 6px 0 -7px;
@@ -662,14 +663,6 @@
     min-width: 0;
     width: 100%;
     color: var(--ink);
-  }
-  & input:focus {
-    border-bottom-color: var(--brick);
-  }
-  & [role="alert"] {
-    margin-bottom: 14px;
-    line-height: 1.5;
-    user-select: text;
   }
   & .device {
     user-select: text;

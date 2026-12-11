@@ -6,7 +6,6 @@ fn main() {
         "preview_draft",
         "save_setting",
         "read_setting",
-        "migrate_catalog",
         "read_sync",
         "connect_sync",
         "cancel_sync_connection",

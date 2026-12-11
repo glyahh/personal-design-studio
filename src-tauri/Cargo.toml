@@ -1,6 +1,6 @@
 [package]
 name = "personal-design-studio"
-version = "0.3.0"
+version = "0.3.1"
 description = "A Swiss-style Windows desktop shell for curating, previewing, and reusing UI/UX design assets."
 license = "MIT"
 edition = "2021"

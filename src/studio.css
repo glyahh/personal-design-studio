@@ -122,7 +122,7 @@ textarea:focus {
 
 select:focus {
   outline: none;
-  border-bottom-color: var(--studio-accent);
+  color: var(--studio-accent-hover);
 }
 
 ::-webkit-scrollbar {
@@ -1426,10 +1426,6 @@ select:focus {
   opacity: 0.55;
 }
 
-.workbench-copy-error {
-  font-size: 12px;
-  color: var(--studio-accent);
-}
 
 .workbench-stage {
   position: relative;
@@ -2021,4 +2017,45 @@ select:focus {
   .studio-home-index {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+.studio-failure:popover-open {
+  position: fixed;
+  inset: 12px 0 auto;
+  margin: 0 auto;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px 5px 13px;
+  border: 1px solid var(--studio-border);
+  border-radius: 10px;
+  background: var(--studio-bg);
+  color: var(--studio-ink);
+  box-shadow: 0 5px 20px #251f171a;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.studio-failure > svg {
+  color: var(--studio-accent);
+}
+
+.studio-failure span {
+  padding: 0 9px 0 4px;
+}
+
+.studio-failure button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 5px;
+  color: var(--studio-ink-secondary);
+}
+
+.studio-failure button:hover {
+  background: var(--studio-surface-subtle);
+  color: var(--studio-ink);
 }

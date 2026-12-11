@@ -48,8 +48,6 @@ pub struct Record {
 pub struct Snapshot {
     pub items: Vec<Record>,
     pub repository: Option<String>,
-    pub migration_done: bool,
-    pub has_legacy: bool,
     pub sync_mode: String,
     pub last_sync: Option<String>,
 }
@@ -62,9 +60,7 @@ pub struct Library {
     pub(crate) root: PathBuf,
     pub(crate) sync: crate::sync::Engine,
     pub repository: Option<String>,
-    pub legacy: bool,
     pub sync_lock: tokio::sync::Mutex<()>,
-    pub migration_lock: tokio::sync::Mutex<()>,
 }
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -88,7 +84,6 @@ impl Library {
     pub fn open(dir: PathBuf) -> Result<Self> {
         let config = config::load();
         let repository = config.assets_repository().map(|s| s.to_ascii_lowercase());
-        let source = config.notion_data_source_id();
         let root = dir.join("library").join("v1");
         fs::create_dir_all(root.join("packs")).map_err(|_| STORAGE)?;
         let mut db = Connection::open(root.join("library.sqlite3")).map_err(|_| STORAGE)?;
@@ -130,9 +125,7 @@ impl Library {
             }),
             root,
             repository,
-            legacy: source.is_some(),
             sync_lock: tokio::sync::Mutex::new(()),
-            migration_lock: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -170,8 +163,6 @@ impl Library {
         Ok(Snapshot {
             items: self.records()?,
             repository: self.repository.clone(),
-            has_legacy: self.legacy,
-            migration_done: self.setting("migration")?.as_deref() == Some("complete"),
             sync_mode: self.setting("sync")?.unwrap_or_else(|| "pull".into()),
             last_sync: self.setting("lastSync")?,
         })
@@ -417,82 +408,6 @@ pub async fn read_setting(
     library.setting(&key)
 }
 
-#[tauri::command]
-pub async fn migrate_catalog(
-    window: WebviewWindow,
-    studio: State<'_, Studio>,
-    library: State<'_, Library>,
-) -> Result<Vec<String>> {
-    trusted(&window)?;
-    let _lock = library.migration_lock.lock().await;
-    let snapshot = studio
-        .catalog
-        .read()
-        .map_err(|_| STORAGE)?
-        .filter(|s| s.authorized)
-        .ok_or("请先连接旧目录")?;
-    if library.repository != snapshot.assets_repository {
-        return Err("素材库配置已变化，请重新启动".into());
-    }
-    let mut missed = vec![];
-    for view in snapshot.items {
-        let mut item = view.item;
-        if item.status == "淘汰" {
-            continue;
-        }
-        let old = library.lookup(&item.id)?;
-        if old.as_ref().is_some_and(|r| {
-            r.entry.trashed
-                || r.dirty
-                || r.entry
-                    .version_key
-                    .as_deref()
-                    .is_some_and(|hash| library.pack(hash).is_ok())
-        }) {
-            continue;
-        }
-        let mut key = None;
-        if let Some(version) = &view.version_key {
-            let grant = studio
-                .catalog
-                .authorize(&item.id, Some(version))
-                .ok_or(CHANGED)?;
-            match asset_preview::download_package(grant.clone()).await {
-                Ok(files) if grant.is_valid() => key = Some(library.stage(&files)?),
-                _ => missed.push(item.name.clone()),
-            }
-        }
-        if let Some(prev) = old.as_ref() {
-            if key.is_none() {
-                continue;
-            }
-            item.name.clone_from(&prev.entry.item.name);
-            item.favorite = prev.entry.item.favorite;
-        } else if let Ok(names) = studio.custom_names.read() {
-            if let Some(name) = names.get(&item.id) {
-                item.name.clone_from(name);
-            }
-        }
-        let entry = Entry {
-            item,
-            version_key: key,
-            trashed: false,
-            review: None,
-            cover: old.as_ref().and_then(|r| r.entry.cover.clone()),
-        };
-        library.save(
-            entry,
-            old.as_ref().map(|r| r.revision.as_str()),
-            old.as_ref().is_some_and(|r| r.shared),
-            None,
-        )?;
-    }
-    if missed.is_empty() {
-        library.set("migration", "complete")?;
-    }
-    library.sync.wake.notify_one();
-    Ok(missed)
-}
 #[tauri::command]
 pub async fn export_package(window: WebviewWindow, encoded: String) -> Result<String> {
     use base64::{engine::general_purpose::STANDARD, Engine};

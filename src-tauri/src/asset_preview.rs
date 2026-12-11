@@ -265,58 +265,6 @@ impl<'a> AssetSource<'a> {
     }
 }
 
-pub async fn download_package(grant: AuthorizedAsset) -> Result<Package, PreviewError> {
-    let source = AssetSource::new(&grant).await?;
-    let json = source.read("manifest.json", MAX_MANIFEST_BYTES).await?;
-    let manifest = preview_manifest::decode(&json).map_err(|_| PreviewError::InvalidAsset)?;
-    let raw: serde_json::Value =
-        serde_json::from_slice(&json).map_err(|_| PreviewError::InvalidAsset)?;
-    let mut requests = BTreeMap::new();
-    for f in manifest
-        .files
-        .iter()
-        .chain(manifest.variants.iter().map(|v| &v.snippet))
-    {
-        requests.insert(f.path.clone(), f.bytes);
-    }
-    if let Some(path) = manifest.cover.as_ref() {
-        requests.insert(path.clone(), MAX_COVER_BYTES);
-    }
-    if let Some(sources) = raw["source"].as_array() {
-        for file in sources.iter().filter_map(|v| v.as_str()) {
-            if file.starts_with("src/") && valid_member(file) {
-                requests.entry(file.into()).or_insert(4 * 1024 * 1024);
-            }
-        }
-    }
-    if let Some(license) = raw["license"].as_str().filter(|p| valid_member(p)) {
-        requests.insert(license.into(), 256 * 1024);
-    }
-    if requests.len() > 1024 {
-        return Err(PreviewError::InvalidAsset);
-    }
-    let mut files: Package = stream::iter(requests)
-        .map(|(path, max)| {
-            let source = &source;
-            async move {
-                let bytes = source.read(&path, max).await?;
-                Ok::<_, PreviewError>((path, BASE64.encode(bytes)))
-            }
-        })
-        .buffer_unordered(6)
-        .try_collect()
-        .await?;
-    if manifest.cover.is_none() {
-        if let Ok(bytes) = source.read("cover.webp", MAX_COVER_BYTES).await {
-            files.insert("cover.webp".into(), BASE64.encode(bytes));
-        }
-    }
-    ensure_authorized(&grant)?;
-    files.insert("manifest.json".into(), BASE64.encode(json));
-    validate_package(&files)?;
-    Ok(files)
-}
-
 pub fn valid_member(path: &str) -> bool {
     path.len() <= 255
         && path.split('/').all(|part| {

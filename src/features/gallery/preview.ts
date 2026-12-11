@@ -1,3 +1,4 @@
+import { reportFailure } from "@/components/studio/FailureNotice";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -104,7 +105,10 @@ export function usePreviewPlayback() {
           await releasePreview(current.ticket.session);
           if (wanted.current !== intent) continue;
         }
-        if (reserved.current !== intent) setPreview({ ...result, intent });
+        if (reserved.current !== intent) {
+          if (result.kind === "failed") reportFailure("预览失败", result.message);
+          setPreview({ ...result, intent });
+        }
         return;
       }
     } finally {

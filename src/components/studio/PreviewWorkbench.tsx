@@ -1,3 +1,4 @@
+import { reportFailure } from "./FailureNotice";
 import {
   Check,
   Copy,
@@ -163,7 +164,6 @@ export function PreviewWorkbench({
   const [fullscreen, setFullscreen] = useState(false);
   const [tab, setTab] = useState<DetailTab>("prompt");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [copyError, setCopyError] = useState(false);
   const copyRequest = useRef(0);
   const copyTimer = useRef<number>(undefined);
   const [snippetAttempt, setSnippetAttempt] = useState(0);
@@ -208,6 +208,7 @@ export function PreviewWorkbench({
       },
       (error: unknown) => {
         if (active) {
+          reportFailure("读取失败", assetErrorMessage(error));
           setSnippet({ identity: snippetIdentity, result: { error: assetErrorMessage(error) } });
         }
       },
@@ -224,7 +225,6 @@ export function PreviewWorkbench({
 
   useEffect(() => {
     setCopiedKey(null);
-    setCopyError(false);
     return () => {
       copyRequest.current++;
       window.clearTimeout(copyTimer.current);
@@ -261,13 +261,12 @@ export function PreviewWorkbench({
     const request = ++copyRequest.current;
     window.clearTimeout(copyTimer.current);
     setCopiedKey(null);
-    setCopyError(false);
     void copyText(text).then(() => {
       if (copyRequest.current !== request) return;
       setCopiedKey(key);
       copyTimer.current = window.setTimeout(() => setCopiedKey(null), 1800);
     }).catch(() => {
-      if (copyRequest.current === request) setCopyError(true);
+      if (copyRequest.current === request) reportFailure("复制失败");
     });
   };
 
@@ -415,7 +414,6 @@ export function PreviewWorkbench({
     if (preview.kind === "failed") {
       return (
         <div className="stage-message is-error">
-          <span>{preview.message}</span>
           <button
             type="button"
             className="studio-btn-ghost"
@@ -507,7 +505,7 @@ export function PreviewWorkbench({
                       setSnippet(null);
                       setSnippetAttempt((value) => value + 1);
                     }}>
-                      {currentSnippet.error} · 重试
+                      重试
                     </button>
                   ) : (
                     <button
@@ -530,10 +528,9 @@ export function PreviewWorkbench({
           )}
           {detailsError && (
             <button type="button" className="studio-btn-ghost" onClick={onRetryDetails}>
-              {detailsError} · 重试
+              重试
             </button>
           )}
-          {copyError && <p className="workbench-copy-error" role="status">无法写入剪贴板</p>}
           <div className="workbench-head">
             <div className="workbench-title-row">
               {editingTitle ? (

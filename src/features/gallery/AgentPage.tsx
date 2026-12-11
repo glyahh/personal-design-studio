@@ -1,3 +1,4 @@
+import { reportFailure } from "@/components/studio/FailureNotice";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -15,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { copyText } from "@/components/studio/PreviewWorkbench";
-import { type CatalogItem, type SaveItem, message, readSetting, setting } from "./catalog";
+import { type CatalogItem, type SaveItem, readSetting, setting } from "./catalog";
 import { type AssetVariant, readAssetDetails } from "./preview";
 import { componentCode, freshItem, packHtml, type Files } from "./packages";
 import { Sheet } from "./LibraryTools";
@@ -146,9 +147,7 @@ function ToneControls({
 let pendingPreview = Promise.resolve();
 let pendingSave = Promise.resolve();
 function useDraftPreview(current: Version | undefined) {
-  const [preview, setPreview] = useState<
-    { id: string; ticket: Ticket; files: Files } | { id: string; error: string }
-  >();
+  const [preview, setPreview] = useState<{ id: string; ticket: Ticket; files: Files }>();
   useEffect(() => {
     if (!current) return;
     let disposed = false;
@@ -168,7 +167,10 @@ function useDraftPreview(current: Version | undefined) {
         active = ticket;
         setPreview({ id: current.id, ticket, files });
       } catch (e) {
-        if (!disposed) setPreview({ id: current.id, error: message(e) });
+        if (!disposed) {
+          reportFailure("预览失败", e);
+          setPreview(undefined);
+        }
       }
     });
     return () => {
@@ -203,7 +205,6 @@ export function AgentPage({
   const [index, setIndex] = useState(0);
   const [point, setPoint] = useState(0);
   const [captured, setCaptured] = useState<{ id: string; image: string }>();
-  const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [review, setReview] = useState("");
   const [ready, setReady] = useState("");
@@ -225,14 +226,13 @@ export function AgentPage({
   const extraFrame =
     includeFrame && captured && captured.id === active?.id ? captured.image : undefined;
   const modelFrames = [...(reference?.frames ?? []), ...(extraFrame ? [extraFrame] : [])];
-  const report = (e: unknown) => setError(message(e));
+  const report = (e: unknown) => reportFailure("操作失败", e);
   function patch(change: Partial<Draft>) {
     setChanged(true);
     setDraft((d) => ({ ...d, ...change }));
   }
   function reset(next: Draft, dirty = true) {
     setChanged(dirty);
-    setError("");
     setStatus("");
     setIndex(Math.max(0, next.versions.length - 1));
     setDraft(next);
@@ -247,7 +247,6 @@ export function AgentPage({
     const history = [...draft.versions, version].slice(-10);
     setIndex(history.length - 1);
     patch({ versions: history, brief: nextBrief });
-    setError("");
     setStatus("");
     setReview("");
     setPanel(undefined);
@@ -255,7 +254,6 @@ export function AgentPage({
   async function choose(item: CatalogItem, variant?: AssetVariant) {
     const current = ++selection.current;
     setWorking(true);
-    setError("");
     try {
       if (!item.versionKey) {
         reset({
@@ -329,12 +327,12 @@ export function AgentPage({
     if (!loaded || working || !changed) return;
     const content = JSON.stringify(draft);
     if (content.length > 8 * 1024 * 1024) {
-      setError("草稿过大，已保留上一次保存的版本。请缩短参考片段");
+      reportFailure("保存失败", "草稿过大，已保留上一次保存的版本。请缩短参考片段");
       return;
     }
     pendingSave = pendingSave
       .then(() => setting("draft", content))
-      .catch(() => setError("草稿保存失败，请缩小参考或精简历史"));
+      .catch(() => reportFailure("保存失败", "草稿保存失败，请缩小参考或精简历史"));
   }, [draft, loaded, working, changed]);
   useEffect(() => {
     let active = true;
@@ -368,7 +366,7 @@ export function AgentPage({
           if (!canceled) patch({ reference: { ...reference, frames: [result], times: [0] } });
         })
         .catch(() => {
-          if (!canceled) setStatus("原件画面未捕获，可手动取帧");
+          if (!canceled) reportFailure("预览失败", "原件画面未捕获，可手动取帧");
         });
     }, 260);
     return () => {
@@ -379,7 +377,6 @@ export function AgentPage({
   async function attach(load: Promise<Reference>) {
     const token = ++selection.current;
     setWorking(true);
-    setError("");
     try {
       const ref = await load;
       if (selection.current === token) {
@@ -411,7 +408,6 @@ export function AgentPage({
     if (job.current || working) return;
     setPanel(undefined);
     setBusy(true);
-    setError("");
     setStatus("正在制作…");
     const id = crypto.randomUUID();
     job.current = id;
@@ -451,14 +447,14 @@ export function AgentPage({
   }
   function submit() {
     if (!draft.brief.trim()) {
-      setError("写下你想要的效果");
+      reportFailure("请输入制作要求");
       return;
     }
     if (config.provider === "local") void generate();
     else setPanel("consent");
   }
   async function publish(name: string, checked: boolean) {
-    if (saving || !active || !preview || !("files" in preview) || ready !== active.id) return;
+    if (saving || !active || !preview || ready !== active.id) return;
     setSaving(true);
     try {
       const item = freshItem(name, "组件", reference?.url ?? null);
@@ -476,11 +472,11 @@ export function AgentPage({
       if (remember && active.brief) {
         const next = [active.brief, ...examples.filter((x) => x !== active.brief)].slice(0, 8);
         await setting("examples", JSON.stringify(next)).catch(() =>
-          setStatus("组件已保存，偏好保存失败"),
+          reportFailure("保存失败", "组件已保存，偏好保存失败"),
         );
       }
       setChanged(false);
-      await setting("draft", "").catch(() => setStatus("组件已保存，草稿清理失败"));
+      await setting("draft", "").catch(() => reportFailure("操作失败", "组件已保存，草稿清理失败"));
       added(item.id);
     } catch (e) {
       report(e);
@@ -489,7 +485,7 @@ export function AgentPage({
     }
   }
   const controlsDisabled = working || busy || !loaded || saving;
-  const canSave = active && preview && "files" in preview && ready === active.id;
+  const canSave = active && preview && ready === active.id;
   return (
     <main className="studio-agent">
       <header>
@@ -665,7 +661,6 @@ export function AgentPage({
           <p className="library-muted" role="status">
             {working ? "正在读取参考…" : status}
           </p>
-          {error && !panel && <p role="alert">{error}</p>}
         </section>
         <section className="agent-output">
           <div className="tool-row">
@@ -710,7 +705,7 @@ export function AgentPage({
           </div>
           <div className="agent-stage" ref={stage}>
             {image && showRef && <img src={image} alt="参考帧" />}
-            {preview && "ticket" in preview && active ? (
+            {preview && active ? (
               <iframe
                 key={preview.ticket.session}
                 title="草稿预览"
@@ -719,8 +714,6 @@ export function AgentPage({
                 referrerPolicy="no-referrer"
                 onLoad={() => setReady(active.id)}
               />
-            ) : preview && "error" in preview ? (
-              <p role="alert">{preview.error}</p>
             ) : (
               <button
                 disabled={controlsDisabled}
@@ -1023,7 +1016,6 @@ export function AgentPage({
               </button>
             </form>
           )}
-          {error && <p role="alert">{error}</p>}
         </Sheet>
       )}
     </main>

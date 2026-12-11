@@ -240,7 +240,6 @@ fn main() -> tauri::Result<()> {
             library::preview_draft,
             library::save_setting,
             library::read_setting,
-            library::migrate_catalog,
             sync::sync_library,
             sync::resolve_conflict,
             sync::read_sync,

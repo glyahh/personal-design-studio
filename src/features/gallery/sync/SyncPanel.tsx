@@ -1,3 +1,4 @@
+import { reportFailure } from "@/components/studio/FailureNotice";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -11,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { message, type useCatalog } from "../catalog";
+import type { useCatalog } from "../catalog";
 import { services, type Plan, type Provider, type SyncView } from "./state";
 import { Mark, Status, Thumbnail } from "./Status";
 import "./sync.css";
@@ -47,7 +48,6 @@ export function SyncPanel({
     library,
   } = store;
   const [pane, setPane] = useState<Pane>({ kind: "status" });
-  const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [device, setDevice] = useState<DeviceLogin>();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -64,7 +64,7 @@ export function SyncPanel({
     };
   }, []);
   useEffect(() => {
-    void read().catch((e) => setError(message(e)));
+    void read().catch((e) => reportFailure("读取失败", e));
   }, [read]);
 
   useLayoutEffect(() => {
@@ -85,7 +85,6 @@ export function SyncPanel({
     connection.current?.abort();
     connection.current = null;
     setDevice(undefined);
-    setError("");
     setPane(next);
   }
   function back() {
@@ -112,11 +111,10 @@ export function SyncPanel({
   async function perform(action: () => Promise<unknown>) {
     if (pending) return;
     setPending(true);
-    setError("");
     try {
       await action();
     } catch (e) {
-      setError(message(e));
+      reportFailure("同步未完成", e);
     } finally {
       setPending(false);
     }
@@ -125,7 +123,7 @@ export function SyncPanel({
   async function connect(source: Source, secret = "") {
     const provider = source.kind === "choose" ? "folder" : source.provider;
     if (!isTauri()) {
-      setError("请在桌面应用中连接同步位置");
+      reportFailure("连接失败", "请在桌面应用中连接同步位置");
       return;
     }
     change({ kind: "access", provider, source });
@@ -135,7 +133,7 @@ export function SyncPanel({
     signal.addEventListener(
       "abort",
       () => {
-        void invoke("cancel_sync_connection").catch((e) => store.setNotice(message(e)));
+        void invoke("cancel_sync_connection").catch((e) => reportFailure("操作失败", e));
       },
       { once: true },
     );
@@ -160,7 +158,7 @@ export function SyncPanel({
       if (signal.aborted) return;
       connection.current = null;
       change(source);
-      setError(message(e));
+      reportFailure("连接失败", e);
     } finally {
       unlisten?.();
     }
@@ -461,7 +459,6 @@ export function SyncPanel({
     >
       <div className="pane" key={pane.kind}>
         {content()}
-        {error && <p role="alert">{error}</p>}
       </div>
     </dialog>
   );
