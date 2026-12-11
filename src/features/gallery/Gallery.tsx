@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Box,
   Check,
+  ChevronLeft,
   Cloud,
   CloudOff,
   Columns2,
@@ -163,6 +164,106 @@ function CardPreview({ preview, title }: { preview: PreviewState; title: string 
   return (
     <div className="stage-message" role="status">
       {preview.kind === "loading" ? "正在加载…" : preview.message}
+    </div>
+  );
+}
+
+function CategorySwitcher({
+  rows,
+  onSelect,
+}: {
+  rows: { entry: Category; count: number; active: boolean }[];
+  onSelect: (entry: Category) => void;
+}) {
+  const [mode, setMode] = useState<"closed" | "hover" | "locked">("closed");
+  const expanded = mode !== "closed";
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const timer = useRef<number>(undefined);
+  const cancelTimer = () => window.clearTimeout(timer.current);
+  const close = useCallback(() => {
+    window.clearTimeout(timer.current);
+    setMode("closed");
+  }, []);
+
+  useEffect(() => {
+    function pointerDown(event: PointerEvent) {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) close();
+    }
+    function keyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      close();
+      if (expanded) trigger.current?.focus({ preventScroll: true });
+    }
+    window.addEventListener("pointerdown", pointerDown, true);
+    window.addEventListener("keydown", keyDown);
+    window.addEventListener("blur", close);
+    return () => {
+      window.clearTimeout(timer.current);
+      window.removeEventListener("pointerdown", pointerDown, true);
+      window.removeEventListener("keydown", keyDown);
+      window.removeEventListener("blur", close);
+    };
+  }, [close, expanded]);
+
+  return (
+    <div
+      className="library-categories"
+      ref={root}
+      onPointerEnter={(event) => {
+        cancelTimer();
+        if (!expanded && event.pointerType === "mouse" && !event.buttons)
+          timer.current = window.setTimeout(() => setMode("hover"), 180);
+      }}
+      onPointerLeave={() => {
+        cancelTimer();
+        if (mode === "hover") timer.current = window.setTimeout(close, 210);
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) close();
+      }}
+    >
+      <button
+        type="button"
+        className="library-category-trigger"
+        ref={trigger}
+        aria-label="分类"
+        aria-expanded={expanded}
+        aria-controls="library-categories"
+        onClick={() => {
+          cancelTimer();
+          setMode(mode === "locked" ? "closed" : "locked");
+        }}
+      >
+        <ChevronLeft size={21} aria-hidden="true" />
+      </button>
+      <nav
+        id="library-categories"
+        className="library-tabs"
+        aria-label="浏览分类"
+        aria-hidden={!expanded}
+        inert={!expanded}
+      >
+        {rows.map(({ entry, count, active }, index) => (
+          <button
+            key={entry.id}
+            type="button"
+            aria-label={entry.label}
+            aria-pressed={active}
+            style={{ transitionDelay: `${expanded ? (rows.length - index - 1) * 20 : index * 15}ms` }}
+            onClick={() => {
+              close();
+              trigger.current?.focus({ preventScroll: true });
+              onSelect(entry);
+            }}
+          >
+            {entry.label}
+            <span className="studio-nav-count" aria-hidden="true">
+              {count}
+            </span>
+          </button>
+        ))}
+      </nav>
     </div>
   );
 }
@@ -927,32 +1028,12 @@ export function Gallery() {
 
               <main className="studio-gallery">
                 <div className="library-mast">
-                  <div>
+                  <div className="library-heading">
                     <h1>{trash ? "废纸篓" : category.id === "all" ? "组件库" : category.label}</h1>
                     <span>{String(filteredItems.length).padStart(2, "0")}</span>
                   </div>
-                  {!nav.pin && (
-                    <nav
-                      className="library-tabs"
-                      aria-label="浏览分类"
-                      aria-hidden={nav.open || undefined}
-                      inert={nav.open}
-                    >
-                      {categoryRows.map(({ entry, count, active }) => (
-                        <button
-                          key={entry.id}
-                          type="button"
-                          aria-label={entry.label}
-                          aria-pressed={active}
-                          onClick={() => handleSelectCategory(entry)}
-                        >
-                          {entry.label}
-                          <span className="studio-nav-count" aria-hidden="true">
-                            {count}
-                          </span>
-                        </button>
-                      ))}
-                    </nav>
+                  {!nav.open && (
+                    <CategorySwitcher rows={categoryRows} onSelect={handleSelectCategory} />
                   )}
                 </div>
                 {catalog.kind === "failed" && (
