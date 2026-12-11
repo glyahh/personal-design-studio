@@ -130,6 +130,7 @@ export function Status({ store, pending, perform, choose, local }: Props) {
   const [open, setOpen] = useState(false);
   const busy = phase === "checking" || phase === "running";
   const done = phase === "current" || phase === "folder";
+  const dotCount = 17;
   const progress = done ? 1 : phase === "running" && total ? completed / total : 0;
   const { icon: Icon, label, meta } = summary(view, local.length);
   const folder = provider === "folder";
@@ -178,11 +179,15 @@ export function Status({ store, pending, perform, choose, local }: Props) {
         <div className="endpoint">
           <Monitor />
         </div>
-        <div className="track">
-          {Array.from({ length: 17 }, (_, i) => (
-            <i key={i} className={(i + 1) / 17 <= progress ? "filled" : ""} />
+        <div className="track" key={done ? `${view.epoch}:${view.seq}` : "active"} data-done={done}>
+          {Array.from({ length: dotCount }, (_, i) => (
+            <i
+              key={i}
+              className={(i + 1) / dotCount <= progress ? "filled" : ""}
+              style={{ animationDelay: `${i * 65}ms` }}
+            />
           ))}
-          {phase === "running" && (
+          {busy && (
             <em>
               <b />
               <b />
