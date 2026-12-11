@@ -9,6 +9,7 @@ export function useNavigation(blocked: boolean) {
       setPeek(false);
       return;
     }
+    let peeking = false;
     let opening: number | undefined;
     let closing: number | undefined;
     const cancelOpen = () => {
@@ -22,11 +23,12 @@ export function useNavigation(blocked: boolean) {
     const close = () => {
       cancelOpen();
       cancelClose();
+      peeking = false;
       setPeek(false);
     };
     const leave = () => {
       cancelOpen();
-      if (closing === undefined)
+      if (peeking && closing === undefined)
         closing = window.setTimeout(() => {
           closing = undefined;
           if (!panel.current?.querySelector(":focus-visible")) close();
@@ -41,22 +43,27 @@ export function useNavigation(blocked: boolean) {
         cancelOpen();
         return;
       }
-      if (peek) {
+      if (peeking) {
         if (event.clientX <= 224) cancelClose();
         else leave();
       } else if (event.clientX < 12 && event.clientY >= 52) {
-        if (opening === undefined) opening = window.setTimeout(() => setPeek(true), 160);
+        if (opening === undefined)
+          opening = window.setTimeout(() => {
+            opening = undefined;
+            peeking = true;
+            setPeek(true);
+          }, 160);
       } else cancelOpen();
     }
     function key(event: KeyboardEvent) {
-      if (peek && event.key === "Escape") {
+      if (peeking && event.key === "Escape") {
         close();
         document.querySelector<HTMLButtonElement>('[aria-controls="library-navigation"]')?.focus();
       }
     }
     const focusOut = (event: FocusEvent) => {
       if (
-        peek &&
+        peeking &&
         event.target instanceof Node &&
         panel.current?.contains(event.target) &&
         (!(event.relatedTarget instanceof Node) || !panel.current.contains(event.relatedTarget))
@@ -77,6 +84,6 @@ export function useNavigation(blocked: boolean) {
       window.removeEventListener("focusout", focusOut);
       document.documentElement.removeEventListener("pointerleave", leave);
     };
-  }, [blocked, peek, pinned]);
+  }, [blocked, pinned]);
   return { pin: pinned, open: pinned || (!blocked && peek), setPinned, panel };
 }

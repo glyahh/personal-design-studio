@@ -33,6 +33,7 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -185,15 +186,15 @@ function CategorySwitcher({
     window.clearTimeout(timer.current);
     setMode("closed");
   }, []);
+  const keyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    close();
+    if (expanded) trigger.current?.focus({ preventScroll: true });
+  });
 
   useEffect(() => {
     function pointerDown(event: PointerEvent) {
       if (event.target instanceof Node && !root.current?.contains(event.target)) close();
-    }
-    function keyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      close();
-      if (expanded) trigger.current?.focus({ preventScroll: true });
     }
     window.addEventListener("pointerdown", pointerDown, true);
     window.addEventListener("keydown", keyDown);
@@ -204,7 +205,7 @@ function CategorySwitcher({
       window.removeEventListener("keydown", keyDown);
       window.removeEventListener("blur", close);
     };
-  }, [close, expanded]);
+  }, [close]);
 
   return (
     <div
@@ -213,11 +214,15 @@ function CategorySwitcher({
       onPointerEnter={(event) => {
         cancelTimer();
         if (!expanded && event.pointerType === "mouse" && !event.buttons)
-          timer.current = window.setTimeout(() => setMode("hover"), 180);
+          timer.current = window.setTimeout(() => {
+            setMode((current) => (current === "closed" ? "hover" : current));
+          }, 180);
       }}
       onPointerLeave={() => {
         cancelTimer();
-        if (mode === "hover") timer.current = window.setTimeout(close, 210);
+        timer.current = window.setTimeout(() => {
+          setMode((current) => (current === "hover" ? "closed" : current));
+        }, 210);
       }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) close();
@@ -232,7 +237,7 @@ function CategorySwitcher({
         aria-controls="library-categories"
         onClick={() => {
           cancelTimer();
-          setMode(mode === "locked" ? "closed" : "locked");
+          setMode((current) => (current === "locked" ? "closed" : "locked"));
         }}
       >
         <ChevronLeft size={21} aria-hidden="true" />
